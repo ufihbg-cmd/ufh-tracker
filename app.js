@@ -19,7 +19,7 @@ const CARDS=['Basic','Premium'];
 const SOCKS=['S','M','L','No socks'];
 const SOCK_SIZES=['S','M','L'];
 const REASONS=['Customer left early','Entered by mistake','Payment issue','Duplicate entry','Other'];
-const ADMIN_TABS=['customers','stats','team','settings'];
+const ADMIN_TABS=['customers','stats','team','settings','report'];
 const REC_TABS={completed:'completed',cancelled:'cancelled',history:null};
 const TITLES={completed:'Completed customers',cancelled:'Cancelled customers',history:'History: all check-ins'};
 const DEFAULTS={name:'Unlimited Fun Is Here',currency:'\u20B9',remindEvery:2,warnMin:5,bizAddress:'Kovvada, Annavaram, Bhimavaram',bizPhone:'',bizGst:'',waText:'Hello {name}, your play time at UFH ends in {mins} minutes. Thank you for visiting Unlimited Fun Is Here!',
@@ -31,7 +31,7 @@ let me=null;                      // {email,name,role} or null = public viewer
 let appReady=false;
 let sPub=null,priceRows=[],lastPriceKey='';
 let settings=mergeSettings(null);
-let sessions=[],billing={},contacts={},contactMeta={},staffList=[],pstat={};
+let sessions=[],billing={},contacts={},contactMeta={},staffList=[],pstat={},wallets={};
 let recovering=false;
 let loaded=false,tab='dash',entry=null,lastArea='trampoline',bulk=[];
 let remindAt={},muted={},lastAlertKey='',lastOverSig='';
@@ -82,8 +82,8 @@ const dueOf=s=>{const b=bl(s);return (b.total||0)+(b.extTotal||0)+(b.adjust||0)}
 const paidOf=s=>Math.min(dueOf(s),bl(s).paidAmount||0);          // amount received so far
 const owedOf=s=>Math.max(0,dueOf(s)-paidOf(s));
 const cashOf=s=>bl(s).cash||0, upiOf=s=>bl(s).upi||0, cardOf=s=>bl(s).cardAmt||0;
-const methodOf=s=>{const p=[];if(cashOf(s)>0)p.push('Cash');if(upiOf(s)>0)p.push('UPI');if(cardOf(s)>0)p.push('Card');if(!p.length&&paidOf(s)>0)p.push('Not recorded');return p.join(' + ')};
-const PAYCHIP={pending:'Pending',cash:'Paid by Cash',upi:'Paid by UPI',part:'Part payment'};                  // amount still due
+const methodOf=s=>{const p=[];if(cashOf(s)>0)p.push('Cash');if(upiOf(s)>0)p.push('UPI');if(cardOf(s)>0)p.push('Card');if((bl(s).wallet||0)>0)p.push('Prepaid card');if(!p.length&&paidOf(s)>0)p.push('Not recorded');return p.join(' + ')};
+const PAYCHIP={pending:'Pending',cash:'Paid by Cash',upi:'Paid by UPI',part:'Part payment',wallet:'From prepaid card'};                  // amount still due
 const discOf=s=>bl(s).discount||0;
 const statusOf=(bill,rec)=>bill<=0?'paid':rec>=bill?'paid':rec<=0?'pending':'partial';
 const STATUS_LABEL={pending:'Pending',partial:'Pending',paid:'Paid'};
@@ -195,7 +195,7 @@ return o;
 };
 const BMAP={startAt:'start_at',discType:'disc_type',discVal:'disc_val',paidAmount:'paid_amount',cardAmt:'card_amt',paidAt:'paid_at',paidBy:'paid_by',extTotal:'ext_total',extList:'ext_list'};
 const toBill=o=>{const r={};Object.keys(o).forEach(k=>{if(o[k]!==undefined)r[BMAP[k]||k]=o[k]});return r};
-const fromBill=r=>({offer:r.offer||null,startAt:Number(r.start_at),play:Number(r.play),socks:Number(r.socks),card:Number(r.card),discount:Number(r.discount),discType:r.disc_type,discVal:Number(r.disc_val),
+const fromBill=r=>({offer:r.offer||null,wallet:Number(r.wallet||0),startAt:Number(r.start_at),play:Number(r.play),socks:Number(r.socks),card:Number(r.card),discount:Number(r.discount),discType:r.disc_type,discVal:Number(r.disc_val),
 total:Number(r.total),extTotal:Number(r.ext_total),adjust:Number(r.adjust),paidAmount:Number(r.paid_amount),cash:Number(r.cash),upi:Number(r.upi),cardAmt:Number(r.card_amt),paidAt:r.paid_at,paidBy:r.paid_by,extList:r.ext_list||[]});
 const fromStaff=r=>({name:r.name,email:r.email,role:r.role,active:r.active,createdAt:Number(r.created_at)});
 function live(table,pk,loadRows,toKV,emit,err){
@@ -278,6 +278,15 @@ return {needsConfirm:!(r.data&&r.data.session)};
 },
 subSettings:(cb,err)=>liveOne('app_settings',cb,err),
 subPricing:(cb,err)=>live('app_pricing','id',()=>fetchAll(()=>client.from('app_pricing').select('id,data').order('id')),r=>[r.id,r.data],st=>cb(Array.from(st.entries()).map(e=>({id:e[0],data:e[1]}))),err),
+subWallets:(cb,err)=>live('wallets','id',()=>fetchAll(()=>client.from('wallets').select('*').order('id')),r=>[r.id,{name:r.name||'',phone:r.phone||'',balance:Number(r.balance)}],st=>cb(Object.fromEntries(st)),err),
+walletCreate:async(c,n,p)=>{await ok(client.rpc('wallet_create',{p_card:c,p_name:n,p_phone:p}))},
+walletTopup:async(c,a,b,m,by)=>{await ok(client.rpc('wallet_topup',{p_card:c,p_amount:a,p_bonus:b,p_method:m,p_by:by}))},
+walletPay:async(g,c,a,by)=>{await ok(client.rpc('wallet_pay',{p_guest:g,p_card:c,p_amount:a,p_by:by}))},
+walletAdjust:async(c,d,n,by)=>{await ok(client.rpc('wallet_adjust',{p_card:c,p_delta:d,p_note:n,p_by:by}))},
+rows:async(t,q)=>{q=q||{};let r=client.from(t).select('*');(q.eq||[]).forEach(e=>{r=r.eq(e[0],e[1])});(q.gte||[]).forEach(e=>{r=r.gte(e[0],e[1])});(q.order||[]).forEach(o=>{r=r.order(o)});return (await ok(r))||[]},
+save:async(t,row,conf)=>{await ok(client.from(t).upsert(row,{onConflict:conf||'id'}))},
+del:async(t,m)=>{let r=client.from(t).delete();Object.keys(m).forEach(k=>{r=r.eq(k,m[k])});await ok(r)},
+rpcRows:async(n,a)=>(await ok(client.rpc(n,a)))||[],
 saveOffers:async list=>{await ok(client.from('app_pricing').upsert({id:'offers',data:{offers:list}},{onConflict:'id'}))},
 saveDrafts:async list=>{await ok(client.from('app_pricing').upsert({id:'drafts',data:{drafts:list}},{onConflict:'id'}))},
 savePricingVersion:async(o,opt)=>{await ok(client.from('app_pricing').upsert((opt&&opt.skipMain)?[{id:'v_'+o.effectiveFrom,data:o}]:[{id:'v_'+o.effectiveFrom,data:o},{id:'main',data:o}],{onConflict:'id'}))},
@@ -451,6 +460,7 @@ if(me&&!isAdmin())unsubP=B.subPayStatus(sinceMs(),m=>{pstat=m;renderAll()},subEr
 function startSubs(){
 unsubs.push(B.subSettings(s=>{sPub=s;rebuildSettings()},subErr));
 if(me)unsubs.push(B.subPricing(rows=>{priceRows=rows;rebuildSettings()},subErr));
+if(me)unsubs.push(B.subWallets(m=>{wallets=m;if(tab==='wallets')renderWallets()},subErr));
 if(isAdmin())unsubs.push(B.subStaff(l=>{staffList=l;if(tab==='team')renderTeam()},subErr));
 startGuestSubs();
 }
@@ -665,6 +675,7 @@ if(!appReady)return;
 const now=Date.now();
 if(currentPriceKey()!==lastPriceKey)rebuildSettings();
 renderWa();
+if(finOK&&!finIsOwner()){finOK=false;$('#finRoot').hidden=true}
 $('#clock').textContent=new Date(now).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'});
 const sig=overdueList(now).map(s=>s.id+':'+endOf(s)).join('|');
 if(sig!==lastOverSig){lastOverSig=sig;renderAll();return}
@@ -807,7 +818,8 @@ openDlg(`<h2>Payment: ${esc(s.name)}</h2><p class="sub-line">${esc(ticketStr(s.t
 <label class="field"><span>Type</span><select id="pDcType"><option value="pct"${P.dcType==='pct'?' selected':''}>Percent (%)</option><option value="amt"${P.dcType==='amt'?' selected':''}>Amount (${esc(settings.currency)})</option></select></label></div>
 ${adm?`<label class="field"><span>Adjustment (${esc(settings.currency)}, can be negative)</span><input id="pAdj" type="number" step="1" value="${b.adjust||0}"></label>`:''}
 <div class="lbl" style="color:var(--yellow-ink)">Payment received</div>
-<div class="chips"><button type="button" class="chip" data-pp="pending">Pending</button><button type="button" class="chip" data-pp="cash">Paid by Cash</button><button type="button" class="chip" data-pp="upi">Paid by UPI</button><button type="button" class="chip" data-pp="part">Part payment</button></div>
+<div class="chips"><button type="button" class="chip" data-pp="pending">Pending</button><button type="button" class="chip" data-pp="cash">Paid by Cash</button><button type="button" class="chip" data-pp="upi">Paid by UPI</button><button type="button" class="chip" data-pp="part">Part payment</button><button type="button" class="chip" data-pp="wallet">From prepaid card</button></div>
+<div id="pWalletWrap" hidden><label class="field"><span>Prepaid card number</span><input id="pWalletCard" autocomplete="off" maxlength="40"></label><p class="hintline" id="pWalletInfo"></p></div>
 <div class="two" id="pPartWrap" hidden><label class="field"><span>Cash amount received now</span><input id="pPartCash" type="number" min="0" step="1" inputmode="decimal"></label>
 <label class="field"><span>UPI amount received now</span><input id="pPartUpi" type="number" min="0" step="1" inputmode="decimal"></label></div>
 ${pi.status==='partial'?`<p class="hint" style="margin:0 0 10px">Part of the bill was received earlier. Choose Paid by Cash or Paid by UPI when the rest has been received.</p>`:''}
@@ -818,9 +830,13 @@ const calc=()=>{
 let bill=pi.bill,d=0,adj=0,total=0;
 if(adm){d=discAmt();adj=Number($('#pAdj').value)||0;total=base-d+other;bill=total+ext+adj}
 const already=adm?Math.min(bill,b.paidAmount||0):Math.min(pi.bill,pi.bill-pi.due);
+const wCard=($('#pWalletCard')&&$('#pWalletCard').value||'').trim(),wRow=wallets[wCard];
+const walletUse=P.pay==='wallet'?Math.min(wRow?wRow.balance:0,Math.max(0,bill-already)):0;
 const partNow=P.pay==='part'?num($('#pPartCash').value)+num($('#pPartUpi').value):0;
-const after=!P.touched?Math.max(0,bill-already):P.pay==='part'?Math.max(0,bill-already-partNow):P.pay!=='pending'?0:bill;
+const after=!P.touched?Math.max(0,bill-already):P.pay==='wallet'?Math.max(0,bill-already-walletUse):P.pay==='part'?Math.max(0,bill-already-partNow):P.pay!=='pending'?0:bill;
 $('#pPartWrap').hidden=P.pay!=='part';
+$('#pWalletWrap').hidden=P.pay!=='wallet';
+if(P.pay==='wallet')$('#pWalletInfo').textContent=!wCard?'':wRow?(wRow.name||'Card')+' \u00B7 balance '+money(wRow.balance)+' \u00B7 will take '+money(walletUse):'Card not found';
 $$('#dlgBody [data-pp]').forEach(c=>c.setAttribute('aria-pressed',String(c.dataset.pp===P.pay)));
 $$('#dlgBody [data-pd]').forEach(c=>c.setAttribute('aria-pressed',String(c.dataset.pd===P.disc)));
 $('#pCustom').hidden=P.disc!=='custom';
@@ -835,7 +851,7 @@ $('#pBill').innerHTML=`<div class="r"><span>Bill amount</span><b>${money(pi.bill
 (P.pay==='part'?`<div class="r"><span>Received now</span><b>${money(partNow)}</b></div>`:'')+
 `<div class="r tot"><span>Amount to collect</span><b>${money(after)}</b></div>`;
 }
-return {d,adj,total,bill,already};
+return {d,adj,total,bill,already,walletUse,wCard};
 };
 calc();
 const body=$('#dlgBody');
@@ -853,17 +869,22 @@ pc=num($('#pPartCash').value);pu=num($('#pPartUpi').value);
 if(pc+pu<=0){toast('Enter the cash or UPI amount received now.',true);return}
 if((adm||P.disc==='keep')&&pc+pu>(adm?Math.max(0,r.bill-r.already):pi.due)+0.001){toast('The amount is more than what is still due.',true);return}
 }
+if(P.touched&&P.pay==='wallet'){
+if(!wallets[r.wCard]){toast('Card not found.',true);return}
+if(r.walletUse<=0){toast('Nothing to take from this card (no balance, or nothing due).',true);return}
+}
 const addPart=()=>B.addPayment(id,{cash:pc,upi:pu,by:me.name});
+const payWallet=()=>B.walletPay(id,r.wCard,r.walletUse,me.name);
 if(adm){
 const d=dcn();let paidAmt,cash=b.cash||0,upi=b.upi||0,card=b.cardAmt||0;
-if(!P.touched||P.pay==='part'){
+if(!P.touched||P.pay==='part'||P.pay==='wallet'){
 paidAmt=r.already;let over=cash+upi+card-paidAmt;
 if(over>0){const t1=Math.min(cash,over);cash-=t1;over-=t1;const t2=Math.min(upi,over);upi-=t2;over-=t2;card=Math.max(0,card-over)}
 }else if(P.pay==='pending'){paidAmt=0;cash=0;upi=0;card=0}
 else{paidAmt=r.bill;cash=P.pay==='cash'?r.bill:0;upi=P.pay==='upi'?r.bill:0;card=0}
-B.setBilling(id,{startAt:s.startAt,discType:d.t,discVal:d.v,discount:r.d,total:r.total,adjust:r.adj,paidAmount:paidAmt,cash,upi,cardAmt:card,offer:(d.t===(b.discType||'none')&&d.v===(b.discVal||0))?(b.offer||null):null,paidAt:Date.now(),paidBy:me.name}).then(()=>P.touched&&P.pay==='part'?addPart():null).catch(writeErr);
+B.setBilling(id,{startAt:s.startAt,discType:d.t,discVal:d.v,discount:r.d,total:r.total,adjust:r.adj,paidAmount:paidAmt,cash,upi,cardAmt:card,offer:(d.t===(b.discType||'none')&&d.v===(b.discVal||0))?(b.offer||null):null,paidAt:Date.now(),paidBy:me.name}).then(()=>P.touched&&P.pay==='part'?addPart():P.touched&&P.pay==='wallet'?payWallet():null).catch(writeErr);
 }else{
-const doPay=()=>P.pay==='part'?addPart():B.setPaid(id,P.pay!=='pending',me.name,P.pay==='upi'?'upi':'cash');
+const doPay=()=>P.pay==='part'?addPart():P.pay==='wallet'?payWallet():B.setPaid(id,P.pay!=='pending',me.name,P.pay==='upi'?'upi':'cash');
 if(P.disc!=='keep'){const d=dcn();B.setDiscount(id,d).then(()=>P.touched?doPay():null).catch(writeErr)}
 else if(P.touched){doPay().catch(writeErr)}
 }
@@ -883,7 +904,7 @@ socks:g.socks,remark:g.remark,baseMin:g.min,durationMin:g.min,startAt:now,extens
 B.createGuest(guest).then(()=>{
 if(g.phone)B.saveContact(id,{phone:g.phone,startAt:now,wa:!!g.wa}).catch(()=>{});
 B.createBilling(id,{startAt:now,play:b.play,socks:b.sock,card:b.card,discount:b.discount,discType:dc.t,discVal:dc.v,total:b.total,
-paid:!!g.paid,payMethod:g.payMethod||'cash',cashAmt:g.cashAmt,upiAmt:g.upiAmt,offer:g.offer,paidBy:me.name}).catch(writeErr);
+paid:!!g.paid,payMethod:g.payMethod||'cash',cashAmt:g.cashAmt,upiAmt:g.upiAmt,offer:g.offer,paidBy:me.name}).then(()=>g.walletCard?B.walletPay(id,g.walletCard,g.walletAmt,me.name):null).catch(writeErr);
 }).catch(writeErr);
 return guest;
 }
@@ -919,7 +940,8 @@ ${offerBlock()}<div><div class="lbl">Discount (on play time only)</div>${chipRow
 <label class="field"><span>Type</span><select id="dcType"><option value="pct">Percent (%)</option><option value="amt">Amount (${esc(settings.currency)})</option></select></label></div></div>
 <label class="field"><span>Remark (optional)</span><textarea id="eRem" maxlength="160" placeholder="Wristband number, party, allergies..."></textarea></label>
 <div class="bill" id="eBill"></div>
-<div class="lbl" style="color:var(--yellow-ink)">Payment received</div>${chipRow('pay',['pending','cash','upi','part'],v=>PAYCHIP[v])}
+<div class="lbl" style="color:var(--yellow-ink)">Payment received</div>${chipRow('pay',['pending','cash','upi','part','wallet'],v=>PAYCHIP[v])}
+<div id="walletWrap" hidden><label class="field"><span>Prepaid card number</span><input id="eWalletCard" autocomplete="off" maxlength="40"></label><p class="hintline" id="walletInfo"></p></div>
 <div class="two" id="partWrap" hidden><label class="field"><span>Cash amount received</span><input id="ePartCash" type="number" min="0" step="1" inputmode="decimal"></label>
 <label class="field"><span>UPI amount received</span><input id="ePartUpi" type="number" min="0" step="1" inputmode="decimal"></label></div>
 <div class="dlg-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary big" id="eGo">Start timer</button></div>`;
@@ -956,6 +978,8 @@ else{const r=offerOk(o,entryStart(),entry.area,entryMin());on.textContent=r.ok?o
 $('#bdayWrap').hidden=entry.card!=='Premium';
 $('#eCustomWrap').hidden=entry.min!=='custom';
 $('#partWrap').hidden=entry.pay!=='part';
+$('#walletWrap').hidden=entry.pay!=='wallet';
+if(entry.pay==='wallet'){const wc=($('#eWalletCard').value||'').trim(),w=wallets[wc];$('#walletInfo').textContent=!wc?'':w?(w.name||'Card')+' \u00B7 balance '+money(w.balance):'Card not found';}
 $('#dcWrap').hidden=entry.disc!=='custom';
 $('#cardLbl').textContent=entry.ctype==='new'?'Card type (new card)':'Card type (their existing card)';
 const min=entryMin(),b=calcBill(entry,min,entryDisc(),entryPr()),m=money;
@@ -969,7 +993,7 @@ const pc=num($('#ePartCash').value),pu=num($('#ePartUpi').value),rec=pc+pu;
 rows.push(`<div class="r"><span>Cash received</span><b>${m(pc)}</b></div><div class="r"><span>UPI received</span><b>${m(pu)}</b></div><div class="r"><span>Total received</span><b>${m(rec)}</b></div>`);
 rows.push(`<div class="r"><span>Amount due after payment</span><b>${m(Math.max(0,b.total-rec))}</b></div>`);
 if(rec>b.total)rows.push(`<div class="r"><span style="color:var(--over)">Received is more than the bill</span><b></b></div>`);
-}else rows.push(`<div class="r"><span>Amount due after payment</span><b>${entry.pay!=='pending'?m(0):m(b.total)}</b></div>`);
+}else rows.push(`<div class="r"><span>Amount due after payment</span><b>${entry.pay==='pending'?m(b.total):entry.pay==='wallet'?m(Math.max(0,b.total-Math.min(b.total,(wallets[($('#eWalletCard').value||'').trim()]||{balance:0}).balance))):m(0)}</b></div>`);
 $('#eBill').innerHTML=rows.join('');
 }
 edlg.addEventListener('close',()=>{clearInterval(entryClock)});
@@ -1028,6 +1052,13 @@ const orr=offerOk(off,startAt,entry.area,min);
 if(!orr.ok){toast(off.name+' is not valid for this check-in: '+orr.why,true);return}
 if(off.needId&&!$('#eIdSeen').checked){toast('Tick "ID card seen and checked" to give the '+off.name+'.',true);return}
 }
+let wc,wamt;
+if(entry.pay==='wallet'){
+wc=($('#eWalletCard').value||'').trim();const w=wallets[wc];
+if(!w){toast('Card not found. Check the number or create it under Prepaid cards.',true);return}
+wamt=Math.min(w.balance,calcBill(entry,min,dc,entryPr()).total);
+if(wamt<=0){toast('This card has no balance.',true);return}
+}
 const part=entry.pay==='part';let pc=0,pu=0;
 if(part){
 pc=num($('#ePartCash').value);pu=num($('#ePartUpi').value);
@@ -1035,7 +1066,7 @@ if(pc+pu<=0){toast('Enter the cash or UPI amount received, or choose Pending.',t
 if(pc+pu>calcBill(entry,min,dc,entryPr()).total){toast('The amount received is more than the bill.',true);return}
 }
 const g=commitGuest({area:entry.area,name,phone:$('#ePhone').value.trim(),players:entry.players,ctype:entry.ctype,card:entry.card,bday:entry.bday,
-socks:entry.socks,remark:$('#eRem').value.trim(),min,discType:dc.t,discVal:dc.v,offer:off?off.name:undefined,wa:wantWa,
+socks:entry.socks,remark:$('#eRem').value.trim(),min,discType:dc.t,discVal:dc.v,offer:off?off.name:undefined,wa:wantWa,walletCard:wc,walletAmt:wamt,
 paid:entry.pay==='cash'||entry.pay==='upi',payMethod:entry.pay==='upi'?'upi':'cash',cashAmt:part?pc:undefined,upiAmt:part?pu:undefined},nextTicket(0),startAt);
 edlg.close();
 toast(`${name} checked in: ${AREAS[g.area].label}, ${fmtMin(min)}.`+(startAt>Date.now()+60000?' Starts at '+clockStr(startAt)+'.':''));
@@ -1511,7 +1542,7 @@ if(b.socks)lines.push(['Socks (size '+s.socks+')',money(b.socks)]);
 if(b.card)lines.push([s.card+' card (new customer)',money(b.card)]);
 if(disc)lines.push(['Discount on play time'+(b.offer?' \u2014 '+b.offer:(b.discType==='pct'?' ('+b.discVal+'%)':'')),'\u2212'+money(disc)]);
 if(adj)lines.push(['Adjustment',money(adj)]);
-const method=paid>0?(upiOf(s)>0&&cashOf(s)>0?'Cash + UPI':upiOf(s)>0?'UPI':'Cash'):'';
+const method=paid>0?(b.wallet>0&&cashOf(s)+upiOf(s)===0?'Prepaid card':upiOf(s)>0&&cashOf(s)>0?'Cash + UPI':upiOf(s)>0?'UPI':'Cash'):'';
 return `<section class="inv"><div class="ih"><div><img src="${LOGO}" alt=""><h1>${esc(st.name)}</h1><p>${esc(st.bizAddress)}</p><p>${st.bizPhone?'Phone: '+esc(st.bizPhone):''}${st.bizPhone&&st.bizGst?' \u00B7 ':''}${st.bizGst?'GST: '+esc(st.bizGst):''}</p></div>
 <div style="text-align:right"><b style="font-size:20px">INVOICE</b><p>No: ${esc(invNo(s))}</p><p>Date: ${esc(new Date(s.startAt).toLocaleDateString([], {day:'numeric',month:'short',year:'numeric'}))}</p><p>Time in: ${esc(clockStr(s.startAt))}</p></div></div>
 <p>Billed to</p><p><b style="font-size:16px">${esc(s.name)}</b></p>${contacts[s.id]?'<p>Phone: '+esc(contacts[s.id])+'</p>':''}
@@ -1534,6 +1565,196 @@ const l=selSessions().filter(s=>s.status!=='cancelled'&&billing[s.id]);
 if(!l.length){toast('Tick at least one participant who is not cancelled.',true);return}
 if(l.length<selSessions().length)toast('Cancelled entries are skipped.');
 printHtml(l.map(invoiceHTML).join(''),'Invoices');
+});
+function askForm(title,fields,okLabel,cb,note){
+openDlg(`<h2>${esc(title)}</h2>${note?`<p class="hint" style="margin:0 0 10px">${esc(note)}</p>`:''}${fields.map(f=>`<label class="field"><span>${esc(f.label)}</span>${f.type==='select'?`<select data-k="${f.k}">${f.opts.map(o=>`<option value="${esc(o[0])}"${String(o[0])===String(f.value)?' selected':''}>${esc(o[1])}</option>`).join('')}</select>`:`<input data-k="${f.k}" type="${f.type||'text'}" value="${esc(f.value==null?'':f.value)}"${f.step?` step="${f.step}"`:''}${f.min!=null?` min="${f.min}"`:''} autocomplete="off">`}</label>`).join('')}<div class="dlg-actions"><button class="btn ghost" id="afNo" type="button">Cancel</button><button class="btn primary" id="afOk" type="button">${esc(okLabel||'Save')}</button></div>`);
+$('#afNo').onclick=closeDlg;
+$('#afOk').onclick=async()=>{const v={};$$('#dlgBody [data-k]').forEach(e=>{v[e.dataset.k]=e.value});try{const r=await cb(v);if(r!==false)closeDlg()}catch(e){toast(e.message||'Could not save',true)}};
+}
+const localDate=ms=>{const d=new Date(ms),z=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())};
+const METHOD_OPTS=[['cash','Cash'],['upi','UPI']];
+function renderWallets(){
+const q=($('#wSearch').value||'').trim().toLowerCase();
+const list=Object.keys(wallets).map(k=>Object.assign({id:k},wallets[k])).filter(w=>!q||w.id.toLowerCase().includes(q)||(w.name||'').toLowerCase().includes(q)||(w.phone||'').includes(q)).sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
+$('#wBody').innerHTML=list.length?list.map(w=>`<tr><td>${esc(w.id)}</td><td>${esc(w.name||'-')}</td><td>${esc(w.phone||'-')}</td><td class="num"><b>${esc(money(w.balance))}</b></td><td><button class="mini" data-w="top" data-id="${esc(w.id)}">Top up</button> <button class="mini adm" data-w="hist" data-id="${esc(w.id)}">History</button> <button class="mini adm" data-w="adj" data-id="${esc(w.id)}">Adjust</button></td></tr>`).join(''):'<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:26px">No prepaid cards yet. Press + New card.</td></tr>';
+$('#wTotal').textContent=isAdmin()?'Total balance held on all cards: '+money(Object.keys(wallets).reduce((t,k)=>t+wallets[k].balance,0)):'';
+}
+$('#wSearch').addEventListener('input',renderWallets);
+$('#wNew').addEventListener('click',()=>{if(!canWrite())return;askForm('New prepaid card',[{k:'card',label:'Card number'},{k:'name',label:'Customer name'},{k:'phone',label:'Phone (optional)',type:'tel'},{k:'amt',label:'First top-up amount (optional)',type:'number',min:0,step:1},{k:'bonus',label:'Bonus added (optional)',type:'number',min:0,step:1},{k:'method',label:'Paid by',type:'select',opts:METHOD_OPTS,value:'cash'}],'Create card',async v=>{
+const c=v.card.trim();if(!c){toast('Enter the card number.',true);return false}
+const a=num(v.amt);await B.walletCreate(c,v.name.trim(),v.phone.trim());if(a>0)await B.walletTopup(c,a,num(v.bonus),v.method,me.name);toast('Card '+c+' created'+(a>0?' with '+money(a+num(v.bonus))+'.':'.'));
+})});
+$('#wBody').addEventListener('click',async e=>{
+const b=e.target.closest('[data-w]');if(!b||!canWrite())return;const id=b.dataset.id,w=wallets[id];if(!w)return;
+if(b.dataset.w==='top')askForm('Top up card '+id,[{k:'amt',label:'Amount received',type:'number',min:1,step:1},{k:'bonus',label:'Bonus added (optional)',type:'number',min:0,step:1},{k:'method',label:'Paid by',type:'select',opts:METHOD_OPTS,value:'cash'}],'Add to card',async v=>{
+const a=num(v.amt);if(a<=0){toast('Enter an amount.',true);return false}await B.walletTopup(id,a,num(v.bonus),v.method,me.name);toast(money(a+num(v.bonus))+' added to card '+id+'.')},(w.name||'Card')+' \u00B7 balance '+money(w.balance));
+else if(b.dataset.w==='adj'&&isAdmin())askForm('Adjust card '+id,[{k:'d',label:'Change (use minus to reduce)',type:'number',step:1},{k:'note',label:'Reason'}],'Apply',async v=>{
+const d=Number(v.d)||0;if(!d){toast('Enter an amount.',true);return false}await B.walletAdjust(id,d,v.note.trim(),me.name);toast('Balance updated.')},(w.name||'Card')+' \u00B7 balance '+money(w.balance));
+else if(b.dataset.w==='hist'&&isAdmin()){
+const tx=await B.rows('wallet_tx',{eq:[['wallet_id',id]],order:['at']});
+openDlg(`<h2>Card ${esc(id)} history</h2><p class="hint" style="margin:0 0 8px">${esc(w.name||'')} \u00B7 balance ${esc(money(w.balance))}</p><div style="max-height:50vh;overflow:auto">${tx.length?tx.slice().reverse().map(t=>`<div class="rline"><span>${esc(new Date(Number(t.at)).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))} \u00B7 ${t.kind==='topup'?'Top-up'+(t.method?' ('+t.method.toUpperCase()+')':'')+(Number(t.bonus)>0?' + bonus '+money(Number(t.bonus)):''):t.kind==='spend'?'Paid a visit':'Adjustment'+(t.note?' ('+esc(t.note)+')':'')}</span><b>${t.kind==='spend'?'\u2212':Number(t.amount)<0?'':'+'}${esc(money(Math.abs(Number(t.amount))))}</b></div>`).join(''):'<p class="hint">No activity yet.</p>'}</div><div class="dlg-actions"><button class="btn primary" id="hClose" type="button">Close</button></div>`);
+$('#hClose').onclick=closeDlg;
+}
+});
+let repTok=0,repData=null;
+async function renderReport(){
+const d=$('#rDate');if(!d||!isAdmin())return;
+if(!d.value)d.value=localDate(Date.now());
+const a=d.value.split('-').map(Number),from=new Date(a[0],a[1]-1,a[2]).getTime(),to=from+864e5,tok=++repTok;
+const rows=sessions.filter(s=>s.startAt>=from&&s.startAt<to),live=rows.filter(s=>s.status!=='cancelled');
+let tx=[],txOk=true;try{tx=(await B.rows('wallet_tx',{gte:[['at',from]],order:['at']})).filter(t=>Number(t.at)<to)}catch(e){txOk=false}
+if(tok!==repTok)return;
+const sum=(l,f)=>l.reduce((t,x)=>t+f(x),0),mny=money;
+const cash=sum(live,cashOf),upi=sum(live,upiOf),wal=sum(live,s=>bl(s).wallet||0);
+const tc=sum(tx.filter(t=>t.kind==='topup'&&t.method==='cash'),t=>Number(t.amount)),tu=sum(tx.filter(t=>t.kind==='topup'&&t.method==='upi'),t=>Number(t.amount));
+const byOffer={};live.forEach(s=>{const x=discOf(s);if(x>0){const k=bl(s).offer||'Manual discount';byOffer[k]=(byOffer[k]||0)+x}});
+const cnt=f=>live.filter(f).length;
+const sec=(h,r)=>({h,r});
+repData=[
+sec('Check-ins',[['Check-ins (not cancelled)',live.length],['Cancelled',rows.length-live.length],['Trampoline',cnt(s=>s.area==='trampoline')],['Soft play',cnt(s=>s.area==='softplay')],['New customers',cnt(s=>s.ctype==='new')],['Existing customers',cnt(s=>s.ctype==='existing')]]),
+sec('Money received',[['Cash from bills',mny(cash)],['UPI from bills',mny(upi)],['Cash from prepaid top-ups',mny(tc)],['UPI from prepaid top-ups',mny(tu)],['Total money received',mny(cash+upi+tc+tu)]]),
+sec('Bills',[['Total bill amount',mny(sum(live,dueOf))],['Paid from prepaid cards (not new money)',mny(wal)],['Still pending',mny(sum(live,owedOf))],['Extra time charged',mny(sum(live,s=>bl(s).extTotal||0))],['Discounts given',mny(sum(live,discOf))]].concat(Object.keys(byOffer).map(k=>['   '+k,mny(byOffer[k])])))
+];
+const boldRows=['Total money received'];
+$('#reportBody').innerHTML=(from<sinceMs()?'<p class="hint" style="color:var(--over)">This date is older than the data window loaded on this device, so the numbers may be incomplete. Increase the data window above the dashboard.</p>':'')+(txOk?'':'<p class="hint" style="color:var(--over)">Prepaid top-ups could not be loaded.</p>')+repData.map(x=>`<h3 style="margin:16px 0 4px">${esc(x.h)}</h3>${x.r.map(r=>`<div class="rline${boldRows.includes(r[0])?' t':''}"><span>${esc(r[0])}</span><b>${esc(String(r[1]))}</b></div>`).join('')}`).join('')+'<p class="hint" style="margin-top:14px">Based on the check-in date of each entry. Payments recorded later for an earlier entry count on the entry\u2019s check-in date. Prepaid top-ups count on the day they were received.</p>';
+}
+$('#rDate').addEventListener('change',renderReport);
+$('#rPrint').addEventListener('click',()=>{if(!repData)return;const st=settings;printHtml(`<section class="inv"><div class="ih"><div><img src="${LOGO}" alt=""><h1>${esc(st.name)}</h1><p>Daily closing report</p></div><div style="text-align:right"><p>Date: ${esc($('#rDate').value)}</p></div></div>${repData.map(x=>`<h3>${esc(x.h)}</h3><table><tbody>${x.r.map(r=>`<tr><td>${esc(r[0])}</td><td class="n">${esc(String(r[1]))}</td></tr>`).join('')}</tbody></table>`).join('')}</section>`,'Daily report '+$('#rDate').value)});
+/* ===== hidden finance page (owner only, own password) ===== */
+const FIN_FROM='2026-09-01';
+let finOK=false,F=null,finTab='over',finMonth=localDate(Date.now()).slice(0,7),finTaps=[];
+const finIsOwner=()=>!!me&&isOwnerEmail(String(me.email||'').toLowerCase());
+const fsum=(l,f)=>l.reduce((t,x)=>t+f(x),0);
+const dim=m=>{const a=m.split('-');return new Date(+a[0],+a[1],0).getDate()};
+const mLabel=m=>{const a=m.split('-');return new Date(+a[0],+a[1]-1,1).toLocaleDateString([], {month:'long',year:'numeric'})};
+const dLabel=s=>{const a=String(s).split('-');return new Date(+a[0],+a[1]-1,+a[2]).toLocaleDateString([], {day:'numeric',month:'short',year:'numeric'})};
+const newId=()=>crypto.randomUUID();
+const sha=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))).map(b=>b.toString(16).padStart(2,'0')).join('');
+document.addEventListener('click',e=>{
+if(!e.target.closest('img.logo'))return;
+const t=Date.now();finTaps=finTaps.filter(x=>t-x<5000);finTaps.push(t);
+if(finTaps.length>=7){finTaps=[];if(finIsOwner())finStart()}
+});
+async function finStart(){
+const root=$('#finRoot');root.hidden=false;root.innerHTML='<p class="hint">Opening...</p>';
+try{
+const r=await B.rows('fin_settings',{eq:[['id','pw']]});
+if(finOK){await finLoad();finRender();return}
+finGate(r.length&&r[0].data&&r[0].data.hash?r[0].data:null);
+}catch(e){root.hidden=true;toast('Could not open: '+(e.message||''),true)}
+}
+function finGate(pw){
+$('#finRoot').innerHTML=`<div class="panel" style="max-width:420px;margin:60px auto"><h2>${pw?'Finance password':'Set a finance password'}</h2><p class="hint" style="margin:0 0 10px">${pw?'This page has its own password.':'Choose a password only you know (at least 6 characters). You will need it every time you open this page.'}</p>
+<label class="field"><span>Password</span><input id="fpw" type="password" autocomplete="off"></label>${pw?'':'<label class="field"><span>Confirm password</span><input id="fpw2" type="password" autocomplete="off"></label>'}
+<div class="dlg-actions"><button class="btn ghost" id="fClose" type="button">Close</button><button class="btn primary" id="fGo" type="button">${pw?'Open':'Save password'}</button></div></div>`;
+$('#fpw').focus();
+$('#fGo').onclick=async()=>{
+const v=$('#fpw').value;
+try{
+if(pw){if(await sha(pw.salt+v)!==pw.hash){toast('Wrong password.',true);return}}
+else{if(v.length<6){toast('Use at least 6 characters.',true);return}if(v!==$('#fpw2').value){toast('The two passwords do not match.',true);return}
+const salt=newId();await B.save('fin_settings',{id:'pw',data:{salt,hash:await sha(salt+v)}})}
+finOK=true;await finLoad();finRender();
+}catch(e){toast(e.message||'Could not open.',true)}
+};
+$('#fpw').addEventListener('keydown',e=>{if(e.key==='Enter')$('#fGo').click()});
+}
+async function finLoad(){
+const [emps,att,pays,ents,loans,lpays,inc]=await Promise.all([B.rows('fin_employees',{order:['name']}),B.rows('fin_attendance',{gte:[['day',FIN_FROM]]}),B.rows('fin_salary_payments',{gte:[['paid_on',FIN_FROM]]}),B.rows('fin_entries',{gte:[['day',FIN_FROM]]}),B.rows('fin_loans',{order:['lender']}),B.rows('fin_loan_payments',{}),B.rpcRows('fin_income_daily',{p_from:FIN_FROM})]);
+F={emps,att,pays,ents,loans,lpays,inc};
+}
+const finReload=async()=>{await finLoad();finRender()};
+function empMonth(e,m){
+const days=dim(m),att=F.att.filter(a=>a.emp_id===e.id&&a.day.slice(0,7)===m),n=s=>att.filter(a=>a.status===s).length;
+const absent=n('A')+n('H')*0.5,sal=Number(e.monthly_salary),ded=Math.round(sal/days*absent),gross=sal-ded;
+const adv=fsum(F.pays.filter(p=>p.emp_id===e.id&&p.month===m&&p.kind==='advance'),p=>Number(p.amount));
+const paid=fsum(F.pays.filter(p=>p.emp_id===e.id&&p.month===m&&p.kind==='salary'),p=>Number(p.amount));
+return {days,P:n('P'),A:n('A'),H:n('H'),L:n('L'),absent,ded,gross,adv,paid,due:Math.max(0,gross-adv-paid)};
+}
+function nextPay(e,m){const a=m.split('-');return localDate(new Date(+a[0],+a[1],Math.min(e.pay_day||1,28)).getTime())}
+function loanInfo(l){
+const paidP=fsum(F.lpays.filter(p=>p.loan_id===l.id),p=>Number(p.principal_part)),out=Math.max(0,Number(l.principal)-paidP);
+let next='';
+if(l.kind==='short')next=l.due_date||'';
+else if(out>0){const now=new Date(),thisM=localDate(now.getTime()).slice(0,7),paidThis=F.lpays.some(p=>p.loan_id===l.id&&p.paid_on.slice(0,7)===thisM);
+const d=new Date(now.getFullYear(),now.getMonth()+(paidThis?1:0),Math.min(l.emi_day||1,28));if(!paidThis&&d<new Date(now.getFullYear(),now.getMonth(),now.getDate()))d.setTime(d.getTime());next=localDate(d.getTime())}
+return {paidP,out,next};
+}
+const tbl=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${heads.length}" style="text-align:center;color:var(--muted);padding:20px">Nothing yet</td></tr>`}</tbody></table></div>`;
+const rl=(a,b,t)=>`<div class="rline${t?' t':''}"><span>${a}</span><b>${b}</b></div>`;
+function finRender(){
+const root=$('#finRoot'),m=finMonth,tabs=[['over','Overview'],['att','Attendance'],['sal','Salaries'],['inc','Income & expenses'],['loan','Loans']];
+const act=F.emps.filter(e=>e.active);
+let body='';
+if(finTab==='over'){
+const inc=F.inc.filter(r=>r.day.slice(0,7)===m),auto=fsum(inc,r=>Number(r.bills_cash)+Number(r.bills_upi)+Number(r.topup_cash)+Number(r.topup_upi));
+const man=fsum(F.ents.filter(x=>x.kind==='income'&&x.day.slice(0,7)===m),x=>Number(x.amount));
+const exM=fsum(F.ents.filter(x=>x.kind==='expense'&&x.day.slice(0,7)===m),x=>Number(x.amount));
+const exS=fsum(F.pays.filter(p=>p.paid_on.slice(0,7)===m),p=>Number(p.amount));
+const exL=fsum(F.lpays.filter(p=>p.paid_on.slice(0,7)===m),p=>Number(p.amount));
+const tin=auto+man,tex=exM+exS+exL,act2=F.loans.filter(l=>l.active).map(l=>Object.assign({l},loanInfo(l)));
+const sd=fsum(act,e=>empMonth(e,m).due);
+body=`<div class="panel"><h2>${esc(mLabel(m))}</h2>${rl('Income from the park (bills paid in cash/UPI + prepaid top-ups)',money(auto))}${rl('Other income entered',money(man))}${rl('Total income',money(tin),1)}${rl('Expenses entered',money(exM))}${rl('Salaries and advances paid',money(exS))}${rl('Loan EMIs and repayments paid',money(exL))}${rl('Total expenses',money(tex),1)}${rl('Profit / (loss)',`<span class="${tin-tex<0?'neg':''}">${money(tin-tex)}</span>`,1)}</div>
+<div class="panel" style="margin-top:14px"><h2>Salaries</h2>${rl('Still to pay for this month',money(sd))}${act.length?rl('Next salary date',esc(dLabel(nextPay(act[0],m)))):''}</div>
+<div class="panel" style="margin-top:14px"><h2>Loans</h2>${rl('Total outstanding',money(fsum(act2,x=>x.out)),1)}${rl('EMIs per month',money(fsum(act2.filter(x=>x.l.kind==='long'&&x.out>0),x=>Number(x.l.emi))))}${rl('Short-term loans outstanding',money(fsum(act2.filter(x=>x.l.kind==='short'),x=>x.out)))}${act2.filter(x=>x.out>0&&x.next).sort((a,b)=>a.next.localeCompare(b.next)).slice(0,1).map(x=>rl('Next payment due',esc(x.l.lender)+' \u00B7 '+esc(dLabel(x.next)))).join('')}</div>
+<p class="hint" style="margin-top:12px">Figures start from September 2026. Park income counts money received on bills by check-in day and prepaid top-ups; paying from a prepaid card is not counted again.</p>`;
+}else if(finTab==='att'){
+const days=dim(m),cur=finMonth===localDate(Date.now()).slice(0,7);
+body=`<div class="panel"><h2>Attendance \u00B7 ${esc(mLabel(m))}</h2><p class="hint" style="margin:0 0 10px">Tap a box to change: P present, A absent, H half day, L paid leave, blank not marked. Blank counts as present for salary.</p>
+<div class="acts" style="margin-bottom:10px"><button class="btn ghost" data-fa="addemp" type="button">+ Add employee</button>${cur?'<button class="btn ghost" data-fa="allp" type="button">Mark everyone present today</button>':''}</div>
+<div class="scroll"><table class="att"><thead><tr><th style="text-align:left">Employee</th>${Array.from({length:days},(_,i)=>`<th>${i+1}</th>`).join('')}</tr></thead><tbody>${act.map(e=>`<tr><td style="text-align:left;white-space:nowrap">${esc(e.name)}</td>${Array.from({length:days},(_,i)=>{const d=m+'-'+String(i+1).padStart(2,'0'),a=F.att.find(x=>x.emp_id===e.id&&x.day===d);return `<td><button type="button" data-fa="att:${e.id}|${d}" style="${a?(a.status==='A'?'background:#FFE4E9':a.status==='H'?'background:#FFF4D6':a.status==='L'?'background:#E6F0FF':'background:#E8FBF1'):''}">${a?a.status:''}</button></td>`}).join('')}</tr>`).join('')||`<tr><td colspan="${days+1}" style="padding:20px;color:var(--muted)">Add an employee to start.</td></tr>`}</tbody></table></div></div>`;
+}else if(finTab==='sal'){
+const rows=act.map(e=>{const s=empMonth(e,m);return `<tr><td>${esc(e.name)}<span class="sub">${esc(e.role||'')}</span></td><td class="num">${money(Number(e.monthly_salary))}</td><td class="num">${s.absent}</td><td class="num">${money(s.ded)}</td><td class="num">${money(s.gross)}</td><td class="num">${money(s.adv)}</td><td class="num">${money(s.paid)}</td><td class="num"><b>${money(s.due)}</b></td><td>${esc(dLabel(nextPay(e,m)))}</td><td><button class="mini" data-fa="paysal:${e.id}" type="button">Pay salary</button> <button class="mini" data-fa="adv:${e.id}" type="button">Advance</button> <button class="mini" data-fa="editemp:${e.id}" type="button">Edit</button></td></tr>`}).join('');
+const pl=F.pays.filter(p=>p.month===m).sort((a,b)=>b.paid_on.localeCompare(a.paid_on));
+body=`<div class="panel"><h2>Salaries \u00B7 ${esc(mLabel(m))}</h2><p class="hint" style="margin:0 0 10px">Payable = salary minus (salary \u00F7 days in month) for each absent day (half day counts 0.5). Advances are deducted. Salary for this month is paid on the pay day of the next month.</p><div class="acts" style="margin-bottom:10px"><button class="btn ghost" data-fa="addemp" type="button">+ Add employee</button></div>${tbl(['Employee','Salary','Absent days','Deduction','Payable','Advances','Paid','Due','Next payment',''],rows)}</div>
+<div class="panel" style="margin-top:14px"><h2>Payments recorded for ${esc(mLabel(m))}</h2>${pl.length?pl.map(p=>{const e=F.emps.find(x=>x.id===p.emp_id)||{name:'?'};return `<div class="rline"><span>${esc(dLabel(p.paid_on))} \u00B7 ${esc(e.name)} \u00B7 ${p.kind==='advance'?'Advance':'Salary'}${p.note?' ('+esc(p.note)+')':''}</span><span><b>${money(Number(p.amount))}</b> <button class="mini bad" data-fa="del:fin_salary_payments:${p.id}" type="button">Remove</button></span></div>`}).join(''):'<p class="hint">No payments yet.</p>'}</div>`;
+}else if(finTab==='inc'){
+const inc=F.inc.filter(r=>r.day.slice(0,7)===m).sort((a,b)=>b.day.localeCompare(a.day)),en=F.ents.filter(x=>x.day.slice(0,7)===m).sort((a,b)=>b.day.localeCompare(a.day));
+body=`<div class="panel"><h2>Income and expenses \u00B7 ${esc(mLabel(m))}</h2><div class="acts" style="margin-bottom:10px"><button class="btn ghost" data-fa="ent:income" type="button">+ Add income</button><button class="btn ghost" data-fa="ent:expense" type="button">+ Add expense</button></div>
+${en.length?en.map(x=>`<div class="rline"><span>${esc(dLabel(x.day))} \u00B7 ${x.kind==='income'?'Income':'Expense'} \u00B7 ${esc(x.category||'-')}${x.note?' ('+esc(x.note)+')':''}</span><span><b class="${x.kind==='expense'?'neg':''}">${money(Number(x.amount))}</b> <button class="mini bad" data-fa="del:fin_entries:${x.id}" type="button">Remove</button></span></div>`).join(''):'<p class="hint">No manual entries this month.</p>'}</div>
+<div class="panel" style="margin-top:14px"><h2>Park income by day (automatic)</h2>${inc.length?inc.map(r=>rl(esc(dLabel(r.day))+' <span class="sub">bills: cash '+money(Number(r.bills_cash))+', UPI '+money(Number(r.bills_upi))+(Number(r.topup_cash)+Number(r.topup_upi)?' \u00B7 prepaid top-ups: cash '+money(Number(r.topup_cash))+', UPI '+money(Number(r.topup_upi)):'')+'</span>',money(Number(r.bills_cash)+Number(r.bills_upi)+Number(r.topup_cash)+Number(r.topup_upi)))).join(''):'<p class="hint">No park income recorded this month.</p>'}</div>`;
+}else{
+const ls=F.loans.map(l=>Object.assign({l},loanInfo(l)));
+const rows=ls.map(x=>`<tr><td>${esc(x.l.lender)}<span class="sub">${x.l.active?'':'Closed \u00B7 '}${x.l.kind==='short'?'Short-term':'EMI loan'}${x.l.note?' \u00B7 '+esc(x.l.note):''}</span></td><td class="num">${money(Number(x.l.principal))}</td><td class="num">${Number(x.l.rate)}%</td><td class="num">${x.l.kind==='long'?money(Number(x.l.emi)):'-'}</td><td class="num">${money(x.paidP)}</td><td class="num"><b>${money(x.out)}</b></td><td>${x.out>0&&x.next?esc(dLabel(x.next)):'-'}</td><td><button class="mini" data-fa="paylon:${x.l.id}" type="button">Record payment</button> <button class="mini" data-fa="editloan:${x.l.id}" type="button">Edit</button></td></tr>`).join('');
+const live=ls.filter(x=>x.l.active);
+const lp=F.lpays.slice().sort((a,b)=>b.paid_on.localeCompare(a.paid_on)).slice(0,15);
+body=`<div class="panel"><h2>Loans</h2>${rl('Total outstanding',money(fsum(live,x=>x.out)),1)}${rl('EMIs per month',money(fsum(live.filter(x=>x.l.kind==='long'&&x.out>0),x=>Number(x.l.emi))))}${rl('Short-term loans outstanding',money(fsum(live.filter(x=>x.l.kind==='short'),x=>x.out)))}<div class="acts" style="margin:12px 0"><button class="btn ghost" data-fa="addloan" type="button">+ Add loan</button></div>${tbl(['Lender','Borrowed / outstanding at start','Rate (yearly)','EMI','Principal repaid','Outstanding','Next due',''],rows)}</div>
+<div class="panel" style="margin-top:14px"><h2>Recent loan payments</h2>${lp.length?lp.map(p=>{const l=F.loans.find(x=>x.id===p.loan_id)||{lender:'?'};return `<div class="rline"><span>${esc(dLabel(p.paid_on))} \u00B7 ${esc(l.lender)} \u00B7 principal ${money(Number(p.principal_part))}, interest ${money(Number(p.interest_part))}</span><span><b>${money(Number(p.amount))}</b> <button class="mini bad" data-fa="del:fin_loan_payments:${p.id}" type="button">Remove</button></span></div>`}).join(''):'<p class="hint">No payments yet.</p>'}</div>`;
+}
+root.innerHTML=`<div class="fin-top"><h2 style="margin:0">Finance (private)</h2><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label class="field" style="margin:0"><span>Month</span><input id="fMonth" type="month" min="2026-09" value="${m}"></label><button class="btn ghost" data-fa="pw" type="button">Change password</button><button class="btn primary" data-fa="close" type="button">Lock and close</button></div></div><div class="fin-tabs">${tabs.map(t=>`<button class="btn ghost" data-ft="${t[0]}" aria-selected="${finTab===t[0]}" type="button">${t[1]}</button>`).join('')}</div>${body}`;
+}
+$('#finRoot').addEventListener('change',e=>{if(e.target.id==='fMonth'&&e.target.value&&e.target.value>='2026-09'){finMonth=e.target.value;finRender()}});
+$('#finRoot').addEventListener('click',async e=>{
+const t=e.target.closest('[data-ft]');if(t){finTab=t.dataset.ft;finRender();return}
+if(e.target.id==='fClose'){finOK=false;$('#finRoot').hidden=true;$('#finRoot').innerHTML='';return}
+const b=e.target.closest('[data-fa]');if(!b||!F)return;
+const [a,x,y]=b.dataset.fa.split(':'),today=localDate(Date.now()),sv=async(t2,row,c)=>{await B.save(t2,row,c);await finReload()};
+if(a==='close'){finOK=false;$('#finRoot').hidden=true;$('#finRoot').innerHTML=''}
+else if(a==='pw')askForm('Change finance password',[{k:'p1',label:'New password',type:'password'},{k:'p2',label:'Confirm new password',type:'password'}],'Change',async v=>{if(v.p1.length<6){toast('Use at least 6 characters.',true);return false}if(v.p1!==v.p2){toast('The passwords do not match.',true);return false}const salt=newId();await B.save('fin_settings',{id:'pw',data:{salt,hash:await sha(salt+v.p1)}});toast('Password changed.')});
+else if(a==='att'){const [eid,d]=x.split('|'),cur=F.att.find(z=>z.emp_id===eid&&z.day===d),ord=['','P','A','H','L'],nx=ord[(ord.indexOf(cur?cur.status:'')+1)%5];
+if(nx===''){F.att=F.att.filter(z=>!(z.emp_id===eid&&z.day===d));await B.del('fin_attendance',{emp_id:eid,day:d})}else{if(cur)cur.status=nx;else F.att.push({emp_id:eid,day:d,status:nx});await B.save('fin_attendance',{emp_id:eid,day:d,status:nx},'emp_id,day')}
+finRender()}
+else if(a==='allp'){for(const e2 of F.emps.filter(z=>z.active)){if(!F.att.some(z=>z.emp_id===e2.id&&z.day===today))await B.save('fin_attendance',{emp_id:e2.id,day:today,status:'P'},'emp_id,day')}await finReload();toast('Marked present for today.')}
+else if(a==='addemp'||a==='editemp'){const e2=a==='editemp'?F.emps.find(z=>z.id===x):null;
+askForm(e2?'Edit employee':'Add employee',[{k:'name',label:'Name',value:e2?e2.name:''},{k:'role',label:'Role',value:e2?e2.role:''},{k:'sal',label:'Monthly salary',type:'number',min:0,step:1,value:e2?e2.monthly_salary:''},{k:'pd',label:'Pay day of the month (1 to 28)',type:'number',min:1,step:1,value:e2?e2.pay_day:1},{k:'jd',label:'Joining date',type:'date',value:e2?e2.join_date:''},{k:'act',label:'Status',type:'select',opts:[['1','Working'],['0','Left']],value:e2&&!e2.active?'0':'1'}],'Save',async v=>{
+if(!v.name.trim()){toast('Enter the name.',true);return false}
+await sv('fin_employees',{id:e2?e2.id:newId(),name:v.name.trim(),role:v.role.trim(),monthly_salary:num(v.sal),pay_day:Math.min(28,Math.max(1,parseInt(v.pd,10)||1)),join_date:v.jd||null,active:v.act==='1'})})}
+else if(a==='paysal'||a==='adv'){const e2=F.emps.find(z=>z.id===x),s=empMonth(e2,finMonth),adv=a==='adv';
+askForm((adv?'Advance for ':'Pay salary to ')+e2.name,[{k:'amt',label:'Amount',type:'number',min:1,step:1,value:adv?'':s.due},{k:'date',label:'Date paid',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Record',async v=>{
+if(num(v.amt)<=0){toast('Enter the amount.',true);return false}
+await sv('fin_salary_payments',{id:newId(),emp_id:e2.id,month:finMonth,amount:num(v.amt),kind:adv?'advance':'salary',paid_on:v.date||today,note:v.note.trim()||null})},'For '+mLabel(finMonth)+'. Salary due now: '+money(s.due))}
+else if(a==='ent'){askForm(x==='income'?'Add income':'Add expense',[{k:'amt',label:'Amount',type:'number',min:1,step:1},{k:'cat',label:'Category (rent, electricity, repairs, ...)'},{k:'date',label:'Date',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Save',async v=>{
+if(num(v.amt)<=0){toast('Enter the amount.',true);return false}if((v.date||today)<FIN_FROM){toast('Entries start from 1 Sep 2026.',true);return false}
+await sv('fin_entries',{id:newId(),day:v.date||today,kind:x,category:v.cat.trim()||null,amount:num(v.amt),note:v.note.trim()||null})})}
+else if(a==='addloan'||a==='editloan'){const l=a==='editloan'?F.loans.find(z=>z.id===x):null;
+askForm(l?'Edit loan':'Add loan',[{k:'lender',label:'Lender / bank / person',value:l?l.lender:''},{k:'kind',label:'Type',type:'select',opts:[['long','EMI loan'],['short','Short-term loan']],value:l?l.kind:'long'},{k:'pr',label:'Amount borrowed, or outstanding when you start tracking',type:'number',min:0,step:1,value:l?l.principal:''},{k:'rate',label:'Interest rate per year (%)',type:'number',min:0,step:0.1,value:l?l.rate:0},{k:'emi',label:'EMI per month (EMI loans)',type:'number',min:0,step:1,value:l?l.emi:0},{k:'eday',label:'EMI day of the month (1 to 28)',type:'number',min:1,step:1,value:l?l.emi_day:1},{k:'due',label:'Due date (short-term loans)',type:'date',value:l&&l.due_date?l.due_date:''},{k:'note',label:'Note',value:l&&l.note?l.note:''},{k:'act',label:'Status',type:'select',opts:[['1','Running'],['0','Closed']],value:l&&!l.active?'0':'1'}],'Save',async v=>{
+if(!v.lender.trim()){toast('Enter the lender.',true);return false}
+await sv('fin_loans',{id:l?l.id:newId(),lender:v.lender.trim(),kind:v.kind,principal:num(v.pr),rate:num(v.rate),emi:num(v.emi),emi_day:Math.min(28,Math.max(1,parseInt(v.eday,10)||1)),start_date:l?l.start_date:today,due_date:v.due||null,note:v.note.trim()||null,active:v.act==='1'})})}
+else if(a==='paylon'){const l=F.loans.find(z=>z.id===x),li=loanInfo(l),intr=Math.round(li.out*Number(l.rate)/1200);
+askForm('Record payment: '+l.lender,[{k:'amt',label:'Amount paid',type:'number',min:1,step:1,value:l.kind==='long'?l.emi:''},{k:'int',label:'of which interest',type:'number',min:0,step:1,value:l.kind==='long'?intr:0},{k:'date',label:'Date paid',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Record',async v=>{
+const amt=num(v.amt),i=Math.min(amt,num(v.int));if(amt<=0){toast('Enter the amount.',true);return false}
+await sv('fin_loan_payments',{id:newId(),loan_id:l.id,paid_on:v.date||today,amount:amt,principal_part:amt-i,interest_part:i,note:v.note.trim()||null})},'Outstanding now: '+money(li.out)+'. Interest is suggested from the rate; change it if your statement differs. Principal = amount minus interest.')}
+else if(a==='del'&&confirm('Remove this entry?')){await B.del(x,{id:y});await finReload()}
 });
 function renderPriceHistory(){
 const el=$('#priceHistory');if(!el)return;
@@ -1600,6 +1821,8 @@ else if(tab==='over')renderOver();
 else if(tab==='customers')renderCustomers();
 else if(tab==='stats')renderStats();
 else if(tab==='team')renderTeam();
+else if(tab==='wallets')renderWallets();
+else if(tab==='report')renderReport();
 else if(tab in REC_TABS)renderRecords();
 runReminders(Date.now());
 }
@@ -1608,7 +1831,7 @@ if(ADMIN_TABS.includes(t)&&!isAdmin())t='dash';
 tab=t;
 $$('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.tab===t)));
 const isRec=t in REC_TABS;
-['dash','over','customers','stats','team','settings'].forEach(v=>{$('#view-'+v).hidden=t!==v});
+['dash','over','customers','stats','team','settings','wallets','report'].forEach(v=>{$('#view-'+v).hidden=t!==v});
 $('#view-records').hidden=!isRec;
 if(t==='dash')buildBar('#dashFilters',FS.dash,baseKeys(),renderDash,true,false);
 if(isRec){const keys=baseKeys();if(t==='history')keys.push('status');buildBar('#recFilters',FS[t],keys,renderRecords,true,true)}

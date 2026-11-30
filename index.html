@@ -270,6 +270,15 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 .slip .sl-h{font-weight:700;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
 .slip .sl-n{font-size:20px;font-weight:700;margin:4px 0}
 }
+#finRoot{position:fixed;inset:0;z-index:50;background:var(--bg);overflow:auto;padding:16px}
+#finRoot .fin-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+#finRoot .fin-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+#finRoot .fin-tabs button[aria-selected=true]{background:var(--yellow);color:#1b1600;border-color:var(--yellow)}
+#finRoot .att td,#finRoot .att th{padding:4px 5px;text-align:center;font-size:13px}
+#finRoot .att td button{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:700}
+#finRoot .neg{color:var(--over)}
+.rline{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)}
+.rline.t{font-weight:700;border-bottom:2px solid var(--line)}
 </style>
 </head>
 <body>
@@ -303,7 +312,7 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <button role="tab" data-tab="completed" aria-selected="false">Completed <span class="n" id="nCompleted">0</span></button>
 <button role="tab" data-tab="cancelled" aria-selected="false">Cancelled <span class="n" id="nCancelled">0</span></button>
 <button role="tab" data-tab="history" aria-selected="false">History <span class="n" id="nHistory">0</span></button>
-<button role="tab" class="adm" data-tab="customers" aria-selected="false">Customer database</button>
+<button role="tab" class="stf" data-tab="wallets" aria-selected="false">Prepaid cards</button><button role="tab" class="adm" data-tab="report" aria-selected="false">Daily report</button><button role="tab" class="adm" data-tab="customers" aria-selected="false">Customer database</button>
 <button role="tab" class="adm" data-tab="stats" aria-selected="false">Statistics &amp; graphs</button>
 <button role="tab" class="adm" data-tab="team" aria-selected="false">Staff &amp; access</button>
 <button role="tab" class="adm" data-tab="settings" aria-selected="false">Settings</button>
@@ -369,6 +378,14 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <div class="panel"><h2>New vs existing</h2><div class="lines" id="typeLines"></div></div>
 </div>
 </section>
+<section class="view" id="view-wallets" hidden><div class="panel"><h2>Prepaid cards</h2>
+<p class="hint" style="margin:0 0 12px">A customer pays money in advance (top-up). Each visit can then be paid from the card balance. Enter or scan the card number.</p>
+<div class="toolbar"><input id="wSearch" placeholder="Search card number, name or phone" style="max-width:320px"><button class="btn primary sp" id="wNew" type="button">+ New card</button></div>
+<p class="hint adm" id="wTotal" style="margin:0 0 10px"></p>
+<div class="scroll"><table><thead><tr><th>Card</th><th>Name</th><th>Phone</th><th class="num">Balance</th><th></th></tr></thead><tbody id="wBody"></tbody></table></div></div></section>
+<section class="view" id="view-report" hidden><div class="panel"><h2>Daily closing report</h2>
+<div class="toolbar"><label class="field" style="margin:0"><span>Date</span><input id="rDate" type="date"></label><button class="btn ghost sp" id="rPrint" type="button">Print report</button></div>
+<div id="reportBody"></div></div></section>
 <section class="view" id="view-team" hidden>
 <h2 class="sec-title">Staff &amp; access</h2>
 <div class="panel" style="margin-bottom:16px">
@@ -446,5 +463,6 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <noscript><p style="padding:20px">This page needs JavaScript turned on.</p></noscript>
 <script type="module" src="app.js"></script>
 <div id="printArea" aria-hidden="true"></div>
+<div id="finRoot" hidden></div>
 </body>
 </html>
