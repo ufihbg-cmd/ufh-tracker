@@ -36,7 +36,8 @@ let recovering=false;
 let loaded=false,tab='dash',entry=null,lastArea='trampoline',bulk=[];
 let remindAt={},muted={},lastAlertKey='',lastOverSig='';
 let soundOn=true,audio=null,entryClock=null,bulkClock=null,bulkStartTouched=false;
-let unsubs=[],unsubG=null,unsubB=null,unsubC=null,unsubP=null;
+let unsubs=[],unsubG=null,unsubB=null,unsubC=null,unsubP=null,unsubK=null;
+let bookings=[],outSel=new Set();
 let loadDays=30;
 const banners={};
 const freshF=()=>({q:'',range:'today',from:'',to:'',area:'all',ctype:'all',card:'all',socks:'all',bday:'all',pay:'all',pstat:'all',status:'all'});
@@ -295,6 +296,8 @@ subGuests:(since,cb,err)=>live('guests','id',()=>fetchAll(()=>client.from('guest
 r=>[r.id,fromRowG(r)],st=>cb(Array.from(st.values())),err),
 subContacts:(since,cb,err)=>live('contacts','id',()=>fetchAll(()=>client.from('contacts').select('id,phone,wa,wa_sent_at').gte('start_at',since||0).order('id')),
 r=>[r.id,{phone:r.phone||'',wa:!!r.wa,sent:r.wa_sent_at?Number(r.wa_sent_at):null}],st=>{const a=Array.from(st.entries());cb(Object.fromEntries(a.map(e=>[e[0],e[1].phone])),Object.fromEntries(a.map(e=>[e[0],{wa:e[1].wa,sent:e[1].sent}])))},err),
+subBookings:(cb,err)=>live('bookings','id',()=>fetchAll(()=>client.from('bookings').select('*').gte('visit_date',localDate(Date.now()-2*864e5)).order('visit_date').order('id')),r=>[r.id,r],st=>cb(Array.from(st.values())),err),
+patchBooking:async(id,o)=>{await ok(client.from('bookings').update(o).eq('id',id))},
 subPayStatus:(since,cb,err)=>live('payment_status','id',()=>fetchAll(()=>client.from('payment_status').select('*').gte('start_at',since||0).order('id')),
 r=>[r.id,{due:Number(r.due),balance:Number(r.balance),status:r.status}],st=>cb(Object.fromEntries(st)),err),
 addPayment:async(id,o)=>{await ok(client.rpc('billing_add_payment',{p_id:id,p_cash:o.cash||0,p_upi:o.upi||0,p_by:o.by||''}))},
@@ -447,14 +450,15 @@ toast('Live connection problem'+(c?' ('+c+')':'')+'.',true);
 }
 function stopSubs(){
 unsubs.forEach(f=>{try{f()}catch(e){}});unsubs=[];
-[unsubG,unsubB,unsubC,unsubP].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=null;
+[unsubG,unsubB,unsubC,unsubP,unsubK].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=unsubK=null;if(!me)bookings=[];
 }
 function rebuildSettings(){settings=mergeSettings(Object.assign({},pricingRawAt(Date.now())||{},sPub||{}));lastPriceKey=currentPriceKey();applySettings();if(tab==='settings')renderPriceHistory();else renderAll()}
 function startGuestSubs(){
-[unsubG,unsubB,unsubC,unsubP].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=null;
+[unsubG,unsubB,unsubC,unsubP,unsubK].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=unsubK=null;if(!me)bookings=[];
 unsubG=B.subGuests(sinceMs(),list=>{sessions=list.map(norm);loaded=true;setBanner('perm','');renderAll()},subErr);
 if(me)unsubC=B.subContacts(sinceMs(),(m,meta)=>{contacts=m;contactMeta=meta||{};renderAll()},subErr);
 if(isAdmin())unsubB=B.subBilling(sinceMs(),b=>{billing=b;renderAll()},subErr);
+if(me)unsubK=B.subBookings(l=>{bookings=l;renderAll()},subErr);
 if(me&&!isAdmin())unsubP=B.subPayStatus(sinceMs(),m=>{pstat=m;renderAll()},subErr);
 }
 function startSubs(){
@@ -611,7 +615,7 @@ const pi=payInfo(s);
 if(pi)facts.push(`<span class="fact pay-${pi.status}">${STATUS_LABEL[pi.status]}${pi.status!=='paid'?' \u00B7 Due '+esc(money(pi.due)):(isAdmin()&&methodOf(s)?' \u00B7 '+esc(methodOf(s)):'')}</span>`);
 const ph=phoneOf(s);
 return `<article class="guest" data-id="${esc(s.id)}" data-area="${esc(s.area)}" data-start="${s.startAt}" data-end="${endOf(s)}" data-dur="${s.durationMin}" data-frozen="${s.pausedAt?Math.round((s.startAt+s.durationMin*60000+(s.pausedMs||0)-s.pausedAt)/1000):''}" data-state="ok">
-<div class="g-top"><div><span class="areatag">${esc(AREAS[s.area].label)}</span><h3>${esc(s.name)}</h3>
+<div class="g-top"><div>${me?`<label class="osel"><input type="checkbox" data-osel="${esc(s.id)}"${outSel.has(s.id)?' checked':''}> Select</label>`:''}<span class="areatag">${esc(AREAS[s.area].label)}</span><h3>${esc(s.name)}</h3>
 <p class="meta"><span class="stw">${s.startAt>Date.now()?'Starts':'In'}</span> at ${esc(clockStr(s.startAt))} \u00B7 ${esc(fmtMin(s.durationMin))} booked${ph?' \u00B7 '+esc(ph):''}</p></div><span class="badge">Playing</span></div>
 <div class="timer">--:--</div><div class="track"><span></span></div>
 <div class="facts">${facts.join('')}</div>
@@ -917,6 +921,7 @@ function openEntry(preset){
 if(!canWrite())return;
 entry={area:lastArea,ctype:'new',min:60,card:'Basic',bday:false,socks:'No socks',disc:'none',pay:'pending',players:1,startTouched:false,offer:'none'};
 if(preset&&preset.area)Object.assign(entry,{area:preset.area,min:preset.min||60,socks:preset.socks||'No socks',card:preset.card||'Basic',ctype:preset.ctype||'new'});
+if(preset&&preset.bookingId)entry.bookingId=preset.bookingId;
 $('#entryBody').innerHTML=`
 <div class="dlg-head"><h2>New check-in</h2><button class="xbtn" data-close aria-label="Close">\u2715</button></div>
 <div class="lbl">Play area</div><div class="atiles">
@@ -948,6 +953,7 @@ ${offerBlock()}<div><div class="lbl">Discount (on play time only)</div>${chipRow
 const nm=customers();
 $('#nameList').innerHTML=Object.keys(nm).slice(0,400).map(k=>`<option value="${esc(nm[k].name)}"></option>`).join('');
 edlg.showModal();syncEntry();
+if(preset&&preset.bookingId){$('#eName').value=preset.name||'';$('#ePhone').value=preset.phone||'';$('#eRem').value=preset.remark||''}
 $('#eStart').value=toLocalInput(Date.now());
 clearInterval(entryClock);entryClock=setInterval(()=>{if(entry&&!entry.startTouched&&edlg.open&&$('#eStart')){$('#eStart').value=toLocalInput(Date.now());syncEntry()}},15000);
 setTimeout(()=>{try{$('#eName').focus()}catch(e){}},50);
@@ -1068,6 +1074,7 @@ if(pc+pu>calcBill(entry,min,dc,entryPr()).total){toast('The amount received is m
 const g=commitGuest({area:entry.area,name,phone:$('#ePhone').value.trim(),players:entry.players,ctype:entry.ctype,card:entry.card,bday:entry.bday,
 socks:entry.socks,remark:$('#eRem').value.trim(),min,discType:dc.t,discVal:dc.v,offer:off?off.name:undefined,wa:wantWa,walletCard:wc,walletAmt:wamt,
 paid:entry.pay==='cash'||entry.pay==='upi',payMethod:entry.pay==='upi'?'upi':'cash',cashAmt:part?pc:undefined,upiAmt:part?pu:undefined},nextTicket(0),startAt);
+if(entry.bookingId)B.patchBooking(entry.bookingId,{status:'checked_in',guest_id:g.id}).catch(writeErr);
 edlg.close();
 toast(`${name} checked in: ${AREAS[g.area].label}, ${fmtMin(min)}.`+(startAt>Date.now()+60000?' Starts at '+clockStr(startAt)+'.':''));
 if(tab!=='dash'&&tab!=='over')switchTab('dash');
@@ -1247,7 +1254,7 @@ else{tag='<span class="tag cancel">Cancelled</span>';out=clockStr(s.cancelledAt|
 const i=esc(s.id),canc=s.status==='cancelled';
 const acts=s.status==='active'?
 `<button class="mini go" data-r="out" data-id="${i}" data-write>Mark out</button><button class="mini" data-r="more" data-id="${i}" data-write>Add time</button><button class="mini" data-r="edit" data-id="${i}" data-write>Edit</button><button class="mini" data-r="pay" data-id="${i}" data-write>Payment</button><button class="mini bad" data-r="cancel" data-id="${i}" data-write>Cancel</button>`:
-`<button class="mini" data-r="edit" data-id="${i}" data-write>Edit</button>${canc?'':`<button class="mini" data-r="pay" data-id="${i}" data-write>Payment</button>`}<button class="mini bad adm" data-r="del" data-id="${i}" data-write>Delete</button>`;
+`${s.status==='completed'?`<button class="mini go" data-r="undo" data-id="${i}" data-write>Undo check-out</button>`:''}<button class="mini" data-r="edit" data-id="${i}" data-write>Edit</button>${canc?'':`<button class="mini" data-r="pay" data-id="${i}" data-write>Payment</button>`}<button class="mini bad adm" data-r="del" data-id="${i}" data-write>Delete</button>`;
 const sub=[];if(phoneOf(s))sub.push(esc(phoneOf(s)));if(s.remark)sub.push('\u201C'+esc(s.remark)+'\u201D');if(s.cancelReason)sub.push('Reason: '+esc(s.cancelReason));
 const cls=canc?'strike':'',pi=payInfo(s);
 return `<tr>${me?`<td class="stf"><input type="checkbox" class="selrow" data-sid="${i}"${selIds.has(s.id)?' checked':''} aria-label="Select ${esc(s.name)}"></td>`:''}<td>${esc(ticketStr(s.ticket))}<span class="sub">${esc(dateStr(s.startAt))}</span></td>
@@ -1274,7 +1281,7 @@ $('#rCount').textContent=line;
 }
 $('#rBody').addEventListener('click',e=>{
 const b=e.target.closest('[data-r]');if(!b||!me)return;const id=b.dataset.id,a=b.dataset.r;
-if(a==='out')openOut(id);else if(a==='more')openExtend(id);else if(a==='edit')openEdit(id);else if(a==='cancel')openCancel(id);else if(a==='pay')openPayment(id);else openDelete(id);
+if(a==='undo')openUndo(id);else if(a==='out')openOut(id);else if(a==='more')openExtend(id);else if(a==='edit')openEdit(id);else if(a==='cancel')openCancel(id);else if(a==='pay')openPayment(id);else openDelete(id);
 });
 const csvCell=v=>{v=String(v==null?'':v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
 function exportCsv(filename,head,body){
@@ -1567,7 +1574,7 @@ if(l.length<selSessions().length)toast('Cancelled entries are skipped.');
 printHtml(l.map(invoiceHTML).join(''),'Invoices');
 });
 function askForm(title,fields,okLabel,cb,note){
-openDlg(`<h2>${esc(title)}</h2>${note?`<p class="hint" style="margin:0 0 10px">${esc(note)}</p>`:''}${fields.map(f=>`<label class="field"><span>${esc(f.label)}</span>${f.type==='select'?`<select data-k="${f.k}">${f.opts.map(o=>`<option value="${esc(o[0])}"${String(o[0])===String(f.value)?' selected':''}>${esc(o[1])}</option>`).join('')}</select>`:`<input data-k="${f.k}" type="${f.type||'text'}" value="${esc(f.value==null?'':f.value)}"${f.step?` step="${f.step}"`:''}${f.min!=null?` min="${f.min}"`:''} autocomplete="off">`}</label>`).join('')}<div class="dlg-actions"><button class="btn ghost" id="afNo" type="button">Cancel</button><button class="btn primary" id="afOk" type="button">${esc(okLabel||'Save')}</button></div>`);
+openDlg(`<h2>${esc(title)}</h2>${note?`<p class="hint" style="margin:0 0 10px">${esc(note)}</p>`:''}${fields.map(f=>`<label class="field"><span>${esc(f.label)}</span>${f.type==='select'?`<select data-k="${f.k}">${f.opts.map(o=>`<option value="${esc(o[0])}"${String(o[0])===String(f.value)?' selected':''}>${esc(o[1])}</option>`).join('')}</select>`:`<input data-k="${f.k}" type="${f.type||'text'}" value="${esc(f.value==null?'':f.value)}"${f.step?` step="${f.step}"`:''}${f.min!=null?` min="${f.min}"`:''}${f.max!=null?` max="${f.max}"`:''} autocomplete="off">`}</label>`).join('')}<div class="dlg-actions"><button class="btn ghost" id="afNo" type="button">Cancel</button><button class="btn primary" id="afOk" type="button">${esc(okLabel||'Save')}</button></div>`);
 $('#afNo').onclick=closeDlg;
 $('#afOk').onclick=async()=>{const v={};$$('#dlgBody [data-k]').forEach(e=>{v[e.dataset.k]=e.value});try{const r=await cb(v);if(r!==false)closeDlg()}catch(e){toast(e.message||'Could not save',true)}};
 }
@@ -1576,7 +1583,7 @@ const METHOD_OPTS=[['cash','Cash'],['upi','UPI']];
 function renderWallets(){
 const q=($('#wSearch').value||'').trim().toLowerCase();
 const list=Object.keys(wallets).map(k=>Object.assign({id:k},wallets[k])).filter(w=>!q||w.id.toLowerCase().includes(q)||(w.name||'').toLowerCase().includes(q)||(w.phone||'').includes(q)).sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
-$('#wBody').innerHTML=list.length?list.map(w=>`<tr><td>${esc(w.id)}</td><td>${esc(w.name||'-')}</td><td>${esc(w.phone||'-')}</td><td class="num"><b>${esc(money(w.balance))}</b></td><td><button class="mini" data-w="top" data-id="${esc(w.id)}">Top up</button> <button class="mini adm" data-w="hist" data-id="${esc(w.id)}">History</button> <button class="mini adm" data-w="adj" data-id="${esc(w.id)}">Adjust</button></td></tr>`).join(''):'<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:26px">No prepaid cards yet. Press + New card.</td></tr>';
+$('#wBody').innerHTML=list.length?list.map(w=>`<tr><td>${esc(w.id)}</td><td>${esc(w.name||'-')}</td><td>${esc(w.phone||'-')}</td><td class="num"><b class="${w.balance<200?'lowbal':''}">${esc(money(w.balance))}</b>${w.balance<200?' <small class="lowbal">Low</small>':''}</td><td><button class="mini" data-w="top" data-id="${esc(w.id)}">Top up</button> <button class="mini adm" data-w="hist" data-id="${esc(w.id)}">History</button> <button class="mini adm" data-w="adj" data-id="${esc(w.id)}">Adjust</button></td></tr>`).join(''):'<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:26px">No prepaid cards yet. Press + New card.</td></tr>';
 $('#wTotal').textContent=isAdmin()?'Total balance held on all cards: '+money(Object.keys(wallets).reduce((t,k)=>t+wallets[k].balance,0)):'';
 }
 $('#wSearch').addEventListener('input',renderWallets);
@@ -1813,6 +1820,7 @@ function renderAll(){
 if(!appReady)return;
 setTimeout(tick,0);
 renderQuick();
+renderBookBar();updExpBtn();
 renderWa();
 $('#todayLine').textContent=(me?'Guest tracker':'Live view')+' \u00B7 '+new Date().toLocaleDateString([], {weekday:'long',day:'numeric',month:'long'});
 renderCounts();
@@ -1822,8 +1830,10 @@ else if(tab==='customers')renderCustomers();
 else if(tab==='stats')renderStats();
 else if(tab==='team')renderTeam();
 else if(tab==='wallets')renderWallets();
+else if(tab==='bookings')renderBookings();
 else if(tab==='report')renderReport();
 else if(tab in REC_TABS)renderRecords();
+updateOutBar();
 runReminders(Date.now());
 }
 function switchTab(t){
@@ -1831,7 +1841,7 @@ if(ADMIN_TABS.includes(t)&&!isAdmin())t='dash';
 tab=t;
 $$('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.tab===t)));
 const isRec=t in REC_TABS;
-['dash','over','customers','stats','team','settings','wallets','report'].forEach(v=>{$('#view-'+v).hidden=t!==v});
+['dash','over','customers','stats','team','settings','wallets','report','bookings'].forEach(v=>{$('#view-'+v).hidden=t!==v});
 $('#view-records').hidden=!isRec;
 if(t==='dash')buildBar('#dashFilters',FS.dash,baseKeys(),renderDash,true,false);
 if(isRec){const keys=baseKeys();if(t==='history')keys.push('status');buildBar('#recFilters',FS[t],keys,renderRecords,true,true)}
@@ -1851,6 +1861,104 @@ window.open('https://wa.me/'+waDigits(contacts[id])+'?text='+encodeURIComponent(
 B.saveContact(id,{waSent:Date.now()}).catch(writeErr);
 });
 $('#quickBar').addEventListener('click',e=>{const b=e.target.closest('[data-q]');if(!b||!canWrite())return;openEntry(getDrafts().filter(d=>d&&AREAS[d.area])[+b.dataset.q])});
+
+/* ===== Release 4: bookings, bulk check-out, undo, quick expense ===== */
+function oselChange(e){const c=e.target.closest('[data-osel]');if(!c)return;if(c.checked)outSel.add(c.dataset.osel);else outSel.delete(c.dataset.osel);updateOutBar()}
+$('#guests').addEventListener('change',oselChange);$('#overGuests').addEventListener('change',oselChange);
+function updateOutBar(){
+const bar=$('#outBar');if(!bar)return;
+const act=sessions.filter(s=>s.status==='active');
+Array.from(outSel).forEach(id=>{const s=getS(id);if(!s||s.status!=='active')outSel.delete(id)});
+bar.hidden=!(me&&(tab==='dash'||tab==='over')&&act.length);
+$('#outCount').textContent=outSel.size?outSel.size+' selected':'Tick guests to check them out together';
+$('#outDo').disabled=!outSel.size;$('#outClear').hidden=!outSel.size;
+}
+$('#outAll').addEventListener('click',()=>{sessions.filter(s=>s.status==='active').forEach(s=>outSel.add(s.id));renderAll()});
+$('#outOver').addEventListener('click',()=>{overdueList(Date.now()).forEach(s=>outSel.add(s.id));renderAll()});
+$('#outClear').addEventListener('click',()=>{outSel.clear();renderAll()});
+$('#outDo').addEventListener('click',()=>{
+if(!canWrite())return;
+const list=Array.from(outSel).map(getS).filter(s=>s&&s.status==='active');if(!list.length)return;
+const now=Date.now();
+openDlg(`<h2>Check out ${list.length} participant${list.length>1?'s':''}?</h2><div style="max-height:40vh;overflow:auto;margin:8px 0">${list.map(s=>{const rem=Math.round((endOf(s)-now)/1000);return `<div class="rline"><span>${esc(s.name)} (${esc(ticketStr(s.ticket))})</span><span>${rem>0?esc(fmtMin(Math.ceil(rem/60)))+' left':'Time up'}</span></div>`}).join('')}</div><p class="sub-line">They will move to Completed. Payments are not changed.</p><div class="dlg-actions"><button class="btn ghost" id="boNo">Cancel</button><button class="btn primary" id="boOk">Check out all</button></div>`);
+$('#boNo').onclick=closeDlg;
+$('#boOk').onclick=async()=>{const t=Date.now();closeDlg();let n=0;
+await Promise.all(list.map(s=>B.patchGuest(s.id,Object.assign({status:'completed',endedAt:t,outBy:me.name},s.pausedAt?{pausedAt:null,pausedMs:(s.pausedMs||0)+(t-s.pausedAt)}:{})).then(()=>{n++}).catch(writeErr)));
+outSel.clear();toast(n+' participant'+(n===1?'':'s')+' checked out.')};
+});
+function openUndo(id){
+const s=getS(id);if(!s||!canWrite()||s.status!=='completed')return;
+openDlg(`<h2>Undo check-out for ${esc(s.name)}?</h2><p class="sub-line">They go back to Playing. The time since check-out is not counted against them.</p><div class="dlg-actions"><button class="btn ghost" id="uNo">Cancel</button><button class="btn primary" id="uOk">Undo check-out</button></div>`);
+$('#uNo').onclick=closeDlg;
+$('#uOk').onclick=()=>{const t=Date.now();B.patchGuest(id,{status:'active',endedAt:null,pausedMs:(s.pausedMs||0)+Math.max(0,t-(s.endedAt||t))}).catch(writeErr);closeDlg();toast(s.name+' is back on the dashboard.')};
+}
+/* bookings */
+const BK_AREAS=[['trampoline','Trampoline'],['softplay','Soft play']];
+const bkLabel=b=>AREAS[b.area]?AREAS[b.area].label:b.area;
+function bkClock(t){if(!t)return 'Time not set';const a=String(t).split(':');const d=new Date();d.setHours(+a[0]||0,+a[1]||0,0,0);return clockStr(d.getTime())}
+function bkDayLabel(d){const t=localDate(Date.now());if(d===t)return 'Today';if(d===localDate(Date.now()+864e5))return 'Tomorrow';if(d<t)return 'Earlier (not checked in)';const a=d.split('-');return new Date(+a[0],+a[1]-1,+a[2]).toLocaleDateString([], {weekday:'long',day:'numeric',month:'short'})}
+const bkOpen=()=>bookings.filter(b=>b.status==='booked').sort((a,b)=>(a.visit_date+(a.visit_time||'')).localeCompare(b.visit_date+(b.visit_time||'')));
+function bkForm(b){
+if(!canWrite())return;
+const today=localDate(Date.now()),max=localDate(Date.now()+30*864e5);
+askForm(b?'Edit booking':'New booking',[
+{k:'name',label:'Customer name',value:b?b.name:''},
+{k:'phone',label:'Phone',type:'tel',value:b?b.phone:''},
+{k:'date',label:'Visit date (up to 30 days ahead)',type:'date',min:today,max:max,value:b?b.visit_date:today},
+{k:'time',label:'Expected time',type:'time',value:b?b.visit_time:''},
+{k:'area',label:'Play area',type:'select',opts:BK_AREAS,value:b?b.area:'trampoline'},
+{k:'min',label:'Time',type:'select',opts:[['30','30 min'],['60','1 hour'],['120','2 hours']],value:b?String(b.minutes):'60'},
+{k:'socks',label:'Socks',type:'select',opts:SOCKS.map(x=>[x,x]),value:b?b.socks:'No socks'},
+{k:'ctype',label:'Customer',type:'select',opts:[['new','New customer'],['existing','Existing customer']],value:b?b.ctype:'new'},
+{k:'remark',label:'Remark (optional)',value:b?b.remark:''}],b?'Save changes':'Save booking',async v=>{
+if(!v.name.trim()){toast('Enter the customer name.',true);return false}
+if(!v.date){toast('Choose the visit date.',true);return false}
+if(!(b&&v.date===b.visit_date)&&(v.date<today||v.date>max)){toast('The visit date must be between today and 30 days ahead.',true);return false}
+const row={id:b?b.id:uid(),visit_date:v.date,visit_time:v.time||'',name:v.name.trim(),phone:v.phone.trim(),area:v.area,minutes:+v.min,socks:v.socks,ctype:v.ctype,remark:v.remark.trim(),status:'booked'};
+if(!b)row.created_by=me.name;
+await B.save('bookings',row);
+toast('Booking saved for '+bkDayLabel(row.visit_date)+(row.visit_time?' at '+bkClock(row.visit_time):'')+'.')});
+}
+function bkCheckIn(b){if(!canWrite()||!b)return;if(tab!=='dash')switchTab('dash');openEntry({area:b.area,min:b.minutes,socks:b.socks,ctype:b.ctype,card:'Basic',name:b.name,phone:b.phone,remark:b.remark,bookingId:b.id})}
+function renderBookings(){
+const list=bkOpen(),box=$('#bkList');
+if(!list.length){box.innerHTML='<div class="empty"><strong>No bookings yet</strong>Tap + New booking to add a visit for a future date.</div>';return}
+const today=localDate(Date.now());let h='',cur='';
+list.forEach(b=>{const key=b.visit_date<today?'past':b.visit_date;
+if(key!==cur){cur=key;h+=`<h3 class="sec-sub" style="margin:14px 0 6px">${esc(bkDayLabel(b.visit_date))}${b.visit_date>=today?' <small style="color:var(--muted)">'+esc(b.visit_date)+'</small>':''}</h3>`}
+h+=`<div class="rline" data-id="${esc(b.id)}"><span><b>${esc(bkClock(b.visit_time))}</b> \u00B7 ${esc(b.name)}${b.phone?' \u00B7 '+esc(b.phone):''}<br><small>${esc(bkLabel(b))} \u00B7 ${esc(fmtMin(b.minutes))} \u00B7 Socks: ${esc(b.socks)} \u00B7 ${b.ctype==='new'?'New':'Existing'}${b.remark?' \u00B7 \u201C'+esc(b.remark)+'\u201D':''}</small></span><span>${b.visit_date<=today?'<button class="mini go" data-bk="in">Check in</button> ':''}<button class="mini" data-bk="edit">Edit</button> <button class="mini bad" data-bk="cancel">Cancel</button></span></div>`});
+box.innerHTML=h;
+}
+function renderBookBar(){
+const bar=$('#bookBar');if(!bar)return;
+const today=localDate(Date.now()),td=me?bkOpen().filter(b=>b.visit_date<=today):[];
+const nb=$('#nBook');if(nb)nb.textContent=td.length;
+if(!td.length){bar.hidden=true;bar.innerHTML='';return}
+bar.hidden=false;
+bar.innerHTML='<span class="qlbl">Bookings today, tap to check in:</span>'+td.slice(0,8).map(b=>`<button type="button" data-bid="${esc(b.id)}">${esc(bkClock(b.visit_time))} \u00B7 ${esc(b.name)} \u00B7 ${esc(bkLabel(b))} ${esc(fmtMin(b.minutes))}</button>`).join('')+(td.length>8?`<span class="qlbl">+${td.length-8} more under Bookings</span>`:'');
+}
+$('#bookBar').addEventListener('click',e=>{const b=e.target.closest('[data-bid]');if(b)bkCheckIn(bookings.find(x=>x.id===b.dataset.bid))});
+$('#bkNew').addEventListener('click',()=>bkForm(null));
+$('#bkList').addEventListener('click',e=>{
+const bt=e.target.closest('[data-bk]');if(!bt||!canWrite())return;
+const b=bookings.find(x=>x.id===bt.closest('[data-id]').dataset.id);if(!b)return;
+if(bt.dataset.bk==='in')bkCheckIn(b);
+else if(bt.dataset.bk==='edit')bkForm(b);
+else{openDlg(`<h2>Cancel booking for ${esc(b.name)}?</h2><p class="sub-line">${esc(bkDayLabel(b.visit_date))} \u00B7 ${esc(bkClock(b.visit_time))}</p><div class="dlg-actions"><button class="btn ghost" id="kNo">Keep booking</button><button class="btn primary" id="kOk">Cancel booking</button></div>`);
+$('#kNo').onclick=closeDlg;$('#kOk').onclick=()=>{B.patchBooking(b.id,{status:'cancelled'}).catch(writeErr);closeDlg();toast('Booking cancelled.')}}
+});
+/* quick expense (owner only, saved to Finance) */
+const EXP_CATS=['Rent','Electricity','Water','Repairs & maintenance','Cleaning','Snacks & supplies','Marketing','Transport','Salaries & advances','Other'];
+function updExpBtn(){const b=$('#expBtn');if(b)b.hidden=!finIsOwner()}
+$('#expBtn').addEventListener('click',()=>{
+if(!finIsOwner())return;
+const today=localDate(Date.now());
+askForm('Add expense',[{k:'amt',label:'Amount (\u20B9)',type:'number',min:1,step:1},{k:'cat',label:'Category',type:'select',opts:EXP_CATS.map(c=>[c,c]),value:'Other'},{k:'note',label:'Note (optional)'},{k:'date',label:'Date',type:'date',value:today,max:today}],'Save expense',async v=>{
+if(num(v.amt)<=0){toast('Enter the amount.',true);return false}
+const d=v.date||today;if(d<FIN_FROM){toast('Entries start from 1 Sep 2026.',true);return false}
+await B.save('fin_entries',{id:newId(),day:d,kind:'expense',category:v.cat,amount:num(v.amt),note:v.note.trim()||null});
+toast('Expense of '+money(num(v.amt))+' saved ('+v.cat+').')},'Saved to Finance. Only the owner can see it.');
+});
 (async function boot(){
 $$('img.logo').forEach(i=>{i.src=LOGO});
 soundOn=lsGet('ufh4_sound')!=='0';syncSound();syncNotifBtn();

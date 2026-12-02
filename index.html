@@ -277,6 +277,9 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 #finRoot .att td,#finRoot .att th{padding:4px 5px;text-align:center;font-size:13px}
 #finRoot .att td button{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:700}
 #finRoot .neg{color:var(--over)}
+.lowbal{color:var(--over);font-weight:700}
+.osel{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);font-weight:600;margin:0 8px 6px 0;cursor:pointer}
+.osel input{width:18px;height:18px}
 .rline{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)}
 .rline.t{font-weight:700;border-bottom:2px solid var(--line)}
 </style>
@@ -299,6 +302,7 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <button class="iconbtn stf" id="soundBtn" aria-pressed="true">Sound on</button>
 <button class="btn ghost" id="loginBtn">Staff login</button>
 <div class="userchip stf" id="userChip" hidden><span id="userName">-</span><small id="userRole"></small><button id="pwBtn">Password</button><button id="signOutBtn">Sign out</button></div>
+<button class="btn ghost big" id="expBtn" data-write hidden>+ Expense</button>
 <button class="btn ghost big" id="bulkBtn" data-write>Bulk entry</button>
 <button class="btn primary big" id="newBtn" data-write>+ New customer</button>
 </header>
@@ -312,12 +316,14 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <button role="tab" data-tab="completed" aria-selected="false">Completed <span class="n" id="nCompleted">0</span></button>
 <button role="tab" data-tab="cancelled" aria-selected="false">Cancelled <span class="n" id="nCancelled">0</span></button>
 <button role="tab" data-tab="history" aria-selected="false">History <span class="n" id="nHistory">0</span></button>
-<button role="tab" class="stf" data-tab="wallets" aria-selected="false">Prepaid cards</button><button role="tab" class="adm" data-tab="report" aria-selected="false">Daily report</button><button role="tab" class="adm" data-tab="customers" aria-selected="false">Customer database</button>
+<button role="tab" class="stf" data-tab="bookings" aria-selected="false">Bookings <span class="n" id="nBook">0</span></button><button role="tab" class="stf" data-tab="wallets" aria-selected="false">Prepaid cards</button><button role="tab" class="adm" data-tab="report" aria-selected="false">Daily report</button><button role="tab" class="adm" data-tab="customers" aria-selected="false">Customer database</button>
 <button role="tab" class="adm" data-tab="stats" aria-selected="false">Statistics &amp; graphs</button>
 <button role="tab" class="adm" data-tab="team" aria-selected="false">Staff &amp; access</button>
 <button role="tab" class="adm" data-tab="settings" aria-selected="false">Settings</button>
 </nav>
+<div class="selbar stf" id="outBar" hidden><span id="outCount"></span><button class="btn ghost" id="outAll" type="button">Select all playing</button><button class="btn ghost" id="outOver" type="button">Select time's up</button><button class="btn ghost" id="outClear" type="button" hidden>Clear</button><button class="btn primary" id="outDo" type="button" disabled>Check out selected</button></div>
 <section class="view" id="view-dash">
+<div class="quickbar" id="bookBar" hidden></div>
 <div class="quickbar" id="quickBar" hidden></div>
 <div id="dashFilters"></div>
 <p class="note" id="dashNote"></p>
@@ -378,6 +384,9 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <div class="panel"><h2>New vs existing</h2><div class="lines" id="typeLines"></div></div>
 </div>
 </section>
+<section class="view" id="view-bookings" hidden><div class="panel"><h2>Pre-bookings</h2>
+<p class="hint" style="margin:0 0 12px">Add a booking up to one month ahead. On the visit day it appears on the Dashboard; press Check in when the guest arrives.</p>
+<div class="toolbar"><button class="btn primary sp" id="bkNew" type="button">+ New booking</button></div><div id="bkList"></div></div></section>
 <section class="view" id="view-wallets" hidden><div class="panel"><h2>Prepaid cards</h2>
 <p class="hint" style="margin:0 0 12px">A customer pays money in advance (top-up). Each visit can then be paid from the card balance. Enter or scan the card number.</p>
 <div class="toolbar"><input id="wSearch" placeholder="Search card number, name or phone" style="max-width:320px"><button class="btn primary sp" id="wNew" type="button">+ New card</button></div>
