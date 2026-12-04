@@ -37,7 +37,7 @@ let loaded=false,tab='dash',entry=null,lastArea='trampoline',bulk=[];
 let remindAt={},muted={},lastAlertKey='',lastOverSig='';
 let soundOn=true,audio=null,entryClock=null,bulkClock=null,bulkStartTouched=false;
 let unsubs=[],unsubG=null,unsubB=null,unsubC=null,unsubP=null,unsubK=null;
-let bookings=[],outSel=new Set();
+let bookings=[],webBk=[],unsubW=null,outSel=new Set();
 let loadDays=30;
 const banners={};
 const freshF=()=>({q:'',range:'today',from:'',to:'',area:'all',ctype:'all',card:'all',socks:'all',bday:'all',pay:'all',pstat:'all',status:'all'});
@@ -297,6 +297,8 @@ r=>[r.id,fromRowG(r)],st=>cb(Array.from(st.values())),err),
 subContacts:(since,cb,err)=>live('contacts','id',()=>fetchAll(()=>client.from('contacts').select('id,phone,wa,wa_sent_at').gte('start_at',since||0).order('id')),
 r=>[r.id,{phone:r.phone||'',wa:!!r.wa,sent:r.wa_sent_at?Number(r.wa_sent_at):null}],st=>{const a=Array.from(st.entries());cb(Object.fromEntries(a.map(e=>[e[0],e[1].phone])),Object.fromEntries(a.map(e=>[e[0],{wa:e[1].wa,sent:e[1].sent}])))},err),
 subBookings:(cb,err)=>live('bookings','id',()=>fetchAll(()=>client.from('bookings').select('*').gte('visit_date',localDate(Date.now()-2*864e5)).order('visit_date').order('id')),r=>[r.id,r],st=>cb(Array.from(st.values())),err),
+subWeb:(cb,err)=>live('ufh_bookings','id',()=>fetchAll(()=>client.from('ufh_bookings').select('id,code,date,t,dur,name,phone,type,card,vis,nt,ns,amt,pay,st,coupon,tracker_in').gte('date',localDate(Date.now()-2*864e5)).order('date').order('id')),r=>[r.id,r],st=>cb(Array.from(st.values())),err),
+markWeb:async(code,o)=>{const r=await ok(client.from('ufh_bookings').update(o).eq('code',code).is('tracker_in',null).select('code'));if(Array.isArray(r)&&!r.length){const e=new Error('already');e.code='already';throw e}},
 patchBooking:async(id,o)=>{await ok(client.from('bookings').update(o).eq('id',id))},
 subPayStatus:(since,cb,err)=>live('payment_status','id',()=>fetchAll(()=>client.from('payment_status').select('*').gte('start_at',since||0).order('id')),
 r=>[r.id,{due:Number(r.due),balance:Number(r.balance),status:r.status}],st=>cb(Object.fromEntries(st)),err),
@@ -450,15 +452,16 @@ toast('Live connection problem'+(c?' ('+c+')':'')+'.',true);
 }
 function stopSubs(){
 unsubs.forEach(f=>{try{f()}catch(e){}});unsubs=[];
-[unsubG,unsubB,unsubC,unsubP,unsubK].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=unsubK=null;if(!me)bookings=[];
+[unsubG,unsubB,unsubC,unsubP,unsubK,unsubW].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=unsubK=unsubW=null;if(!me){bookings=[];webBk=[]}
 }
 function rebuildSettings(){settings=mergeSettings(Object.assign({},pricingRawAt(Date.now())||{},sPub||{}));lastPriceKey=currentPriceKey();applySettings();if(tab==='settings')renderPriceHistory();else renderAll()}
 function startGuestSubs(){
-[unsubG,unsubB,unsubC,unsubP,unsubK].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=unsubK=null;if(!me)bookings=[];
+[unsubG,unsubB,unsubC,unsubP,unsubK,unsubW].forEach(f=>{if(f){try{f()}catch(e){}}});unsubG=unsubB=unsubC=unsubP=unsubK=unsubW=null;if(!me){bookings=[];webBk=[]}
 unsubG=B.subGuests(sinceMs(),list=>{sessions=list.map(norm);loaded=true;setBanner('perm','');renderAll()},subErr);
 if(me)unsubC=B.subContacts(sinceMs(),(m,meta)=>{contacts=m;contactMeta=meta||{};renderAll()},subErr);
 if(isAdmin())unsubB=B.subBilling(sinceMs(),b=>{billing=b;renderAll()},subErr);
 if(me)unsubK=B.subBookings(l=>{bookings=l;renderAll()},subErr);
+if(me)unsubW=B.subWeb(l=>{webBk=l;renderAll()},subErr);
 if(me&&!isAdmin())unsubP=B.subPayStatus(sinceMs(),m=>{pstat=m;renderAll()},subErr);
 }
 function startSubs(){
@@ -1920,27 +1923,83 @@ await B.save('bookings',row);
 toast('Booking saved for '+bkDayLabel(row.visit_date)+(row.visit_time?' at '+bkClock(row.visit_time):'')+'.')});
 }
 function bkCheckIn(b){if(!canWrite()||!b)return;if(tab!=='dash')switchTab('dash');openEntry({area:b.area,min:b.minutes,socks:b.socks,ctype:b.ctype,card:'Basic',name:b.name,phone:b.phone,remark:b.remark,bookingId:b.id})}
+const webClock=t=>{const d=new Date();d.setHours(Math.floor((+t||0)/60),(+t||0)%60,0,0);return clockStr(d.getTime())};
+function bkItems(){
+const pad=n=>String(n).padStart(2,'0');
+const m=bookings.filter(b=>b.status==='booked').map(b=>({k:'m',b,date:b.visit_date,tm:b.visit_time||'99:99'}));
+const w=webBk.filter(x=>x.st==='confirmed'&&!x.tracker_in).map(x=>({k:'w',w:x,date:x.date,tm:pad(Math.floor((+x.t||0)/60))+':'+pad((+x.t||0)%60)}));
+return m.concat(w).sort((a,b)=>(a.date+a.tm).localeCompare(b.date+b.tm));
+}
 function renderBookings(){
-const list=bkOpen(),box=$('#bkList');
-if(!list.length){box.innerHTML='<div class="empty"><strong>No bookings yet</strong>Tap + New booking to add a visit for a future date.</div>';return}
+const list=bkItems(),box=$('#bkList');
+if(!list.length){box.innerHTML='<div class="empty"><strong>No bookings yet</strong>Website bookings appear here automatically. Tap + New booking to add one by hand.</div>';return}
 const today=localDate(Date.now());let h='',cur='';
-list.forEach(b=>{const key=b.visit_date<today?'past':b.visit_date;
-if(key!==cur){cur=key;h+=`<h3 class="sec-sub" style="margin:14px 0 6px">${esc(bkDayLabel(b.visit_date))}${b.visit_date>=today?' <small style="color:var(--muted)">'+esc(b.visit_date)+'</small>':''}</h3>`}
-h+=`<div class="rline" data-id="${esc(b.id)}"><span><b>${esc(bkClock(b.visit_time))}</b> \u00B7 ${esc(b.name)}${b.phone?' \u00B7 '+esc(b.phone):''}<br><small>${esc(bkLabel(b))} \u00B7 ${esc(fmtMin(b.minutes))} \u00B7 Socks: ${esc(b.socks)} \u00B7 ${b.ctype==='new'?'New':'Existing'}${b.remark?' \u00B7 \u201C'+esc(b.remark)+'\u201D':''}</small></span><span>${b.visit_date<=today?'<button class="mini go" data-bk="in">Check in</button> ':''}<button class="mini" data-bk="edit">Edit</button> <button class="mini bad" data-bk="cancel">Cancel</button></span></div>`});
+list.forEach(it=>{const key=it.date<today?'past':it.date;
+if(key!==cur){cur=key;h+=`<h3 class="sec-sub" style="margin:14px 0 6px">${esc(bkDayLabel(it.date))}${it.date>=today?' <small style="color:var(--muted)">'+esc(it.date)+'</small>':''}</h3>`}
+if(it.k==='m'){const b=it.b;
+h+=`<div class="rline" data-id="${esc(b.id)}"><span><b>${esc(bkClock(b.visit_time))}</b> \u00B7 ${esc(b.name)}${b.phone?' \u00B7 '+esc(b.phone):''}<br><small>${esc(bkLabel(b))} \u00B7 ${esc(fmtMin(b.minutes))} \u00B7 Socks: ${esc(b.socks)} \u00B7 ${b.ctype==='new'?'New':'Existing'}${b.remark?' \u00B7 \u201C'+esc(b.remark)+'\u201D':''}</small></span><span>${b.visit_date<=today?'<button class="mini go" data-bk="in">Check in</button> ':''}<button class="mini" data-bk="edit">Edit</button> <button class="mini bad" data-bk="cancel">Cancel</button></span></div>`}
+else{const w=it.w,n=Array.isArray(w.vis)&&w.vis.length?w.vis.length:1;
+h+=`<div class="rline" data-wid="${esc(w.id)}"><span><b>${esc(webClock(w.t))}</b> \u00B7 ${esc(w.name)}${w.phone?' \u00B7 '+esc(w.phone):''} <b style="color:#0a8f5b;font-size:11px">WEBSITE</b><br><small>${esc(w.code)} \u00B7 ${n} visitor${n>1?'s':''} \u00B7 ${esc(fmtMin(w.dur))} \u00B7 ${w.pay==='success'?'Paid online '+esc(money(num(w.amt))):'Payment '+esc(String(w.pay))}${w.coupon?' \u00B7 coupon '+esc(w.coupon):''}</small></span><span>${w.date<=today?'<button class="mini go" data-bk="win">Check in</button>':''}</span></div>`}
+});
 box.innerHTML=h;
 }
 function renderBookBar(){
 const bar=$('#bookBar');if(!bar)return;
-const today=localDate(Date.now()),td=me?bkOpen().filter(b=>b.visit_date<=today):[];
+const today=localDate(Date.now()),td=me?bkItems().filter(it=>it.date<=today):[];
 const nb=$('#nBook');if(nb)nb.textContent=td.length;
 if(!td.length){bar.hidden=true;bar.innerHTML='';return}
 bar.hidden=false;
-bar.innerHTML='<span class="qlbl">Bookings today, tap to check in:</span>'+td.slice(0,8).map(b=>`<button type="button" data-bid="${esc(b.id)}">${esc(bkClock(b.visit_time))} \u00B7 ${esc(b.name)} \u00B7 ${esc(bkLabel(b))} ${esc(fmtMin(b.minutes))}</button>`).join('')+(td.length>8?`<span class="qlbl">+${td.length-8} more under Bookings</span>`:'');
+const lab=it=>it.k==='m'?`<button type="button" data-bid="${esc(it.b.id)}">${esc(bkClock(it.b.visit_time))} \u00B7 ${esc(it.b.name)} \u00B7 ${esc(bkLabel(it.b))} ${esc(fmtMin(it.b.minutes))}</button>`:`<button type="button" data-wid="${esc(it.w.id)}">${esc(webClock(it.w.t))} \u00B7 ${esc(it.w.name)} \u00B7 Website \u00B7 ${(Array.isArray(it.w.vis)&&it.w.vis.length)||1} visitor(s)</button>`;
+bar.innerHTML='<span class="qlbl">Bookings today, tap to check in:</span>'+td.slice(0,8).map(lab).join('')+(td.length>8?`<span class="qlbl">+${td.length-8} more under Bookings</span>`:'');
 }
-$('#bookBar').addEventListener('click',e=>{const b=e.target.closest('[data-bid]');if(b)bkCheckIn(bookings.find(x=>x.id===b.dataset.bid))});
+/* website bookings: one tap check-in */
+const sockOf=s=>/^s/i.test(s||'')?'S':/^m/i.test(s||'')?'M':/^l/i.test(s||'')?'L':'No socks';
+function webPlan(w,now){
+const min=Number(w.dur)||60,off=activeOffers().find(o=>o.needId)||null,P=pricesAt(now);
+const vis=Array.isArray(w.vis)&&w.vis.length?w.vis:[{n:w.name}];
+const rows=vis.map((v,i)=>{
+const area=v.z==='s'?'softplay':'trampoline';
+const e={area,card:i===0&&String(w.card||'').toLowerCase()==='premium'?'Premium':'Basic',ctype:w.type==='new'?'new':'existing',socks:sockOf(v.sock),bday:false,players:1};
+const useOff=!!(v.stu&&off&&offerOk(off,now,area,min).ok);
+const dc=useOff?{t:'pct',v:Number(off.pct)||0}:{t:'none',v:0};
+return {v,e,area,dc,off:useOff?off:null,stuMiss:!!v.stu&&!useOff,b:calcBill(e,min,dc,P),name:(String(v.n||'').trim()||'Visitor '+(i+1)),u:0};
+});
+const all=rows.reduce((s,r)=>s+r.b.total,0),R=w.pay==='success'?Math.max(0,num(w.amt)):0;
+if(all>0&&R>0){const cap=Math.min(R,all);let used=0;rows.forEach((r,i)=>{const share=i===rows.length-1?cap-used:Math.floor(cap*r.b.total/all);r.u=Math.max(0,Math.min(r.b.total,share));used+=r.u})}
+return {rows,all,R,min};
+}
+function openWebIn(w){
+if(!canWrite()||!w||w.tracker_in)return;
+const now=Date.now(),pl=webPlan(w,now),diff=pl.R>0&&Math.abs(pl.R-pl.all)>0.5,stuN=pl.rows.filter(r=>r.off).length;
+openDlg(`<h2>Check in website booking ${esc(w.code)}</h2><p class="sub-line">${esc(w.name)}${w.phone?' \u00B7 '+esc(w.phone):''} \u00B7 booked ${esc(webClock(w.t))} \u00B7 ${esc(fmtMin(pl.min))}</p>
+<div style="max-height:36vh;overflow:auto;margin:8px 0">${pl.rows.map(r=>`<div class="rline"><span><b>${esc(r.name)}</b> \u00B7 ${esc(AREAS[r.area].label)} \u00B7 Socks: ${esc(r.e.socks)}${r.v.a!=null?' \u00B7 age '+esc(r.v.a):''}${r.v.w?' \u00B7 '+esc(r.v.w)+' kg':''}${r.off?' \u00B7 <b>Student offer</b>':''}${r.stuMiss?' \u00B7 student offer not valid now':''}</span><span>${esc(money(r.b.total))}</span></div>`).join('')}</div>
+<div class="rline"><b>Bill total</b><b>${esc(money(pl.all))}</b></div><div class="rline"><span>Paid online (website)</span><span>${pl.R>0?esc(money(pl.R)):'Not paid'}</span></div>
+${diff?`<p class="hintline">The website amount differs from the tracker bill. ${pl.R<pl.all?'The balance of '+esc(money(pl.all-pl.R))+' stays Pending.':'The extra '+esc(money(pl.R-pl.all))+' is not recorded.'}</p>`:''}
+${stuN?'<label class="check"><input type="checkbox" id="wIdSeen"><span>I have checked the student ID cards</span></label>':''}
+<div class="dlg-actions"><button class="btn ghost" id="wNo">Cancel</button><button class="btn primary" id="wOk">Check in all (${pl.rows.length})</button></div>`);
+$('#wNo').onclick=closeDlg;
+$('#wOk').onclick=async()=>{
+if(stuN&&!$('#wIdSeen').checked){toast('Tick "I have checked the student ID cards".',true);return}
+$('#wOk').disabled=true;
+try{await B.markWeb(w.code,{tracker_in:now,tracker_by:me.name})}
+catch(e){closeDlg();toast(e.code==='already'?'This booking was already checked in.':'Could not check in this booking.',true);return}
+const t0=nextTicket(0);
+pl.rows.forEach((r,i)=>{
+const full=r.b.total<=0||r.u>=r.b.total-0.005;
+commitGuest({area:r.area,name:r.name,phone:w.phone||'',players:1,ctype:r.e.ctype,card:r.e.card,bday:false,socks:r.e.socks,
+remark:['Web '+w.code,r.v.a!=null?'age '+r.v.a:'',r.v.w?r.v.w+' kg':'',r.v.stu?'student':'',w.coupon?'coupon '+w.coupon:''].filter(Boolean).join(' \u00B7 '),
+min:pl.min,discType:r.dc.t,discVal:r.dc.v,offer:r.off?r.off.name:undefined,wa:false,paid:full,payMethod:'upi',
+cashAmt:full||r.u<=0?undefined:0,upiAmt:full||r.u<=0?undefined:r.u},t0+i,now);
+});
+closeDlg();toast(pl.rows.length+' visitor'+(pl.rows.length>1?'s':'')+' checked in from website booking '+w.code+'.');
+if(tab!=='dash'&&tab!=='over')switchTab('dash');
+};
+}
+$('#bookBar').addEventListener('click',e=>{const b=e.target.closest('[data-bid]'),w=e.target.closest('[data-wid]');if(b)bkCheckIn(bookings.find(x=>x.id===b.dataset.bid));else if(w)openWebIn(webBk.find(x=>x.id===w.dataset.wid))});
 $('#bkNew').addEventListener('click',()=>bkForm(null));
 $('#bkList').addEventListener('click',e=>{
 const bt=e.target.closest('[data-bk]');if(!bt||!canWrite())return;
+const wr=bt.closest('[data-wid]');if(wr){openWebIn(webBk.find(x=>x.id===wr.dataset.wid));return}
 const b=bookings.find(x=>x.id===bt.closest('[data-id]').dataset.id);if(!b)return;
 if(bt.dataset.bk==='in')bkCheckIn(b);
 else if(bt.dataset.bk==='edit')bkForm(b);
