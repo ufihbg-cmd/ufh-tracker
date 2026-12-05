@@ -101,3 +101,17 @@ Open **Settings**, change the numbers, choose **New prices apply from** (leave i
 **Low prepaid balance.** Cards with a balance below ₹200 show Low in red.
 
 Deployment: upload index.html and app.js to GitHub, wait for Vercel to show Ready, then press Ctrl+Shift+R. The database change is already applied.
+
+## Release 5: website bookings in the tracker
+
+Paid, confirmed bookings from the booking website appear automatically in the **Bookings** tab and in the "Bookings today" bar (marked WEBSITE). On the visit day tap the booking, review the visitors and amounts, tick the student ID box if a student offer applies, and press **Check in all**. One entry is created per visitor (play area, socks size, duration, phone, new or existing customer, premium card for the first visitor, student offer). Age, weight, website code and coupon go into each entry's remark. The amount paid online is recorded as received by UPI; if it is less than the tracker bill the balance stays Pending, and the dialog shows the difference. The website booking is stamped as checked in, so it cannot be checked in twice. Unpaid, held, cancelled and already checked-in bookings are not shown. Website prices and tracker prices should match; check both if the dialog shows a difference. The website itself was not changed. Upload index.html and app.js, wait for Vercel Ready, then press Ctrl+Shift+R.
+
+## Release 6: finance upgrades (owner login)
+
+**Expense dropdown.** Category list: Salary, E-bill, Rent, Interest, EMI, Water, Repairs & maintenance, Cleaning, Snacks & supplies, Marketing, Transport, Other (income: Party / event, Canteen / snacks, Other income). Every expense, income, salary payment and loan payment now records how it was paid: Cash, UPI or Bank transfer. The dashboard + Expense button uses the same list.
+
+**Import earlier expenses.** Finance, Income & expenses, Import expenses (CSV). Download the template, fill Date, Category, Amount, Mode, Note (one row per expense), save as CSV and choose the file. A preview shows the count, total, categories and problem rows before anything is saved; rows already saved are skipped. Dates from January 2025 onward are accepted. Months before the tracker started show expenses only (park income exists from the day the tracker was used).
+
+**Export CSV.** Choose This month or All months, then Export income CSV (park bills cash and UPI, prepaid top-ups cash and UPI, other income cash and UPI, totals) or Export expenses CSV (date, category, description, mode, cash, UPI, bank / not stated, amount, interest part, totals; includes salaries and loan payments).
+
+**Loans.** Types: EMI loan, Short-term loan, Hand loan (interest per year or per month). For EMI loans enter the total number of EMIs and how many were paid before using the tracker; the table shows EMIs paid (for example 5 of 24, 19 left) and each payment you record adds one. Present due shows the EMI due now for EMI loans (when the EMI day has come and this month is unpaid) and the outstanding amount, with monthly interest, for hand and short-term loans. Overview also shows Received / Paid by cash and UPI and Expenses by category.

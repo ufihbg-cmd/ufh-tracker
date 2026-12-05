@@ -1631,7 +1631,11 @@ $('#reportBody').innerHTML=(from<sinceMs()?'<p class="hint" style="color:var(--o
 $('#rDate').addEventListener('change',renderReport);
 $('#rPrint').addEventListener('click',()=>{if(!repData)return;const st=settings;printHtml(`<section class="inv"><div class="ih"><div><img src="${LOGO}" alt=""><h1>${esc(st.name)}</h1><p>Daily closing report</p></div><div style="text-align:right"><p>Date: ${esc($('#rDate').value)}</p></div></div>${repData.map(x=>`<h3>${esc(x.h)}</h3><table><tbody>${x.r.map(r=>`<tr><td>${esc(r[0])}</td><td class="n">${esc(String(r[1]))}</td></tr>`).join('')}</tbody></table>`).join('')}</section>`,'Daily report '+$('#rDate').value)});
 /* ===== hidden finance page (owner only, own password) ===== */
-const FIN_FROM='2026-09-01';
+const FIN_FROM='2025-01-01';
+const FIN_EXP_CATS=['Salary','E-bill','Rent','Interest','EMI','Water','Repairs & maintenance','Cleaning','Snacks & supplies','Marketing','Transport','Other'];
+const FIN_INC_CATS=['Party / event','Canteen / snacks','Other income'];
+const FIN_MODES=[['cash','Cash'],['upi','UPI'],['bank','Bank transfer']];
+const modeLbl=m=>m==='cash'?'Cash':m==='upi'?'UPI':m==='bank'?'Bank transfer':'Not stated';
 let finOK=false,F=null,finTab='over',finMonth=localDate(Date.now()).slice(0,7),finTaps=[];
 const finIsOwner=()=>!!me&&isOwnerEmail(String(me.email||'').toLowerCase());
 const fsum=(l,f)=>l.reduce((t,x)=>t+f(x),0);
@@ -1683,12 +1687,16 @@ return {days,P:n('P'),A:n('A'),H:n('H'),L:n('L'),absent,ded,gross,adv,paid,due:M
 }
 function nextPay(e,m){const a=m.split('-');return localDate(new Date(+a[0],+a[1],Math.min(e.pay_day||1,28)).getTime())}
 function loanInfo(l){
-const paidP=fsum(F.lpays.filter(p=>p.loan_id===l.id),p=>Number(p.principal_part)),out=Math.max(0,Number(l.principal)-paidP);
-let next='';
-if(l.kind==='short')next=l.due_date||'';
-else if(out>0){const now=new Date(),thisM=localDate(now.getTime()).slice(0,7),paidThis=F.lpays.some(p=>p.loan_id===l.id&&p.paid_on.slice(0,7)===thisM);
-const d=new Date(now.getFullYear(),now.getMonth()+(paidThis?1:0),Math.min(l.emi_day||1,28));if(!paidThis&&d<new Date(now.getFullYear(),now.getMonth(),now.getDate()))d.setTime(d.getTime());next=localDate(d.getTime())}
-return {paidP,out,next};
+const lp=F.lpays.filter(p=>p.loan_id===l.id),paidP=fsum(lp,p=>Number(p.principal_part)),out=Math.max(0,Number(l.principal)-paidP);
+const now=new Date(),todayS=localDate(now.getTime()),thisM=todayS.slice(0,7),paidThis=lp.some(p=>p.paid_on.slice(0,7)===thisM);
+const day=String(Math.min(l.emi_day||1,28)).padStart(2,'0');
+let next='',dueNow=0;
+if(l.kind==='long'){
+if(out>0){if(paidThis){next=localDate(new Date(now.getFullYear(),now.getMonth()+1,+day).getTime())}else{next=thisM+'-'+day;if(next<=todayS)dueNow=Number(l.emi)}}
+}else{next=l.due_date||'';if(out>0&&next&&next<=todayS)dueNow=out}
+const emisPaid=Number(l.emis_paid||0)+(l.kind==='long'?lp.length:0),tenure=Number(l.tenure||0);
+const rate=Number(l.rate||0),monthInt=out*(l.rate_unit==='month'?rate/100:rate/1200);
+return {paidP,out,next,dueNow,emisPaid,tenure,emisLeft:tenure>0?Math.max(0,tenure-emisPaid):null,present:l.kind==='long'?dueNow:out,monthInt};
 }
 const tbl=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${heads.length}" style="text-align:center;color:var(--muted);padding:20px">Nothing yet</td></tr>`}</tbody></table></div>`;
 const rl=(a,b,t)=>`<div class="rline${t?' t':''}"><span>${a}</span><b>${b}</b></div>`;
@@ -1702,12 +1710,19 @@ const man=fsum(F.ents.filter(x=>x.kind==='income'&&x.day.slice(0,7)===m),x=>Numb
 const exM=fsum(F.ents.filter(x=>x.kind==='expense'&&x.day.slice(0,7)===m),x=>Number(x.amount));
 const exS=fsum(F.pays.filter(p=>p.paid_on.slice(0,7)===m),p=>Number(p.amount));
 const exL=fsum(F.lpays.filter(p=>p.paid_on.slice(0,7)===m),p=>Number(p.amount));
+const mIn=r=>F.ents.filter(x=>x.kind==='income'&&x.day.slice(0,7)===m&&x.method===r).reduce((s2,x)=>s2+Number(x.amount),0);
+const cashIn=fsum(inc,r=>Number(r.bills_cash)+Number(r.topup_cash))+mIn('cash'),upiIn=fsum(inc,r=>Number(r.bills_upi)+Number(r.topup_upi))+mIn('upi');
+const xs=[].concat(F.ents.filter(x=>x.kind==='expense'&&x.day.slice(0,7)===m),F.pays.filter(p=>p.paid_on.slice(0,7)===m),F.lpays.filter(p=>p.paid_on.slice(0,7)===m));
+const cashEx=fsum(xs.filter(x=>x.method==='cash'),x=>Number(x.amount)),upiEx=fsum(xs.filter(x=>x.method==='upi'),x=>Number(x.amount));
+const cats={};F.ents.filter(x=>x.kind==='expense'&&x.day.slice(0,7)===m).forEach(x=>{const k=x.category||'Other';cats[k]=(cats[k]||0)+Number(x.amount)});if(exS)cats['Salaries and advances']=(cats['Salaries and advances']||0)+exS;if(exL)cats['EMI and loan repayments']=(cats['EMI and loan repayments']||0)+exL;
+const catPanel='<div class="panel" style="margin-top:14px"><h2>Expenses by category</h2>'+(Object.keys(cats).length?Object.keys(cats).sort((a,b)=>cats[b]-cats[a]).map(k=>rl(esc(k),money(cats[k]))).join(''):'<p class="hint">No expenses this month.</p>')+'</div>';
 const tin=auto+man,tex=exM+exS+exL,act2=F.loans.filter(l=>l.active).map(l=>Object.assign({l},loanInfo(l)));
 const sd=fsum(act,e=>empMonth(e,m).due);
-body=`<div class="panel"><h2>${esc(mLabel(m))}</h2>${rl('Income from the park (bills paid in cash/UPI + prepaid top-ups)',money(auto))}${rl('Other income entered',money(man))}${rl('Total income',money(tin),1)}${rl('Expenses entered',money(exM))}${rl('Salaries and advances paid',money(exS))}${rl('Loan EMIs and repayments paid',money(exL))}${rl('Total expenses',money(tex),1)}${rl('Profit / (loss)',`<span class="${tin-tex<0?'neg':''}">${money(tin-tex)}</span>`,1)}</div>
+body=`<div class="panel"><h2>${esc(mLabel(m))}</h2>${rl('Income from the park (bills paid in cash/UPI + prepaid top-ups)',money(auto))}${rl('Other income entered',money(man))}${rl('Total income',money(tin),1)}${rl('Received in cash',money(cashIn))}${rl('Received by UPI',money(upiIn))}${rl('Bank / not stated',money(tin-cashIn-upiIn))}${rl('Expenses entered',money(exM))}${rl('Salaries and advances paid',money(exS))}${rl('Loan EMIs and repayments paid',money(exL))}${rl('Total expenses',money(tex),1)}${rl('Paid in cash',money(cashEx))}${rl('Paid by UPI',money(upiEx))}${rl('Bank / not stated',money(tex-cashEx-upiEx))}${rl('Profit / (loss)',`<span class="${tin-tex<0?'neg':''}">${money(tin-tex)}</span>`,1)}</div>
+${catPanel}
 <div class="panel" style="margin-top:14px"><h2>Salaries</h2>${rl('Still to pay for this month',money(sd))}${act.length?rl('Next salary date',esc(dLabel(nextPay(act[0],m)))):''}</div>
-<div class="panel" style="margin-top:14px"><h2>Loans</h2>${rl('Total outstanding',money(fsum(act2,x=>x.out)),1)}${rl('EMIs per month',money(fsum(act2.filter(x=>x.l.kind==='long'&&x.out>0),x=>Number(x.l.emi))))}${rl('Short-term loans outstanding',money(fsum(act2.filter(x=>x.l.kind==='short'),x=>x.out)))}${act2.filter(x=>x.out>0&&x.next).sort((a,b)=>a.next.localeCompare(b.next)).slice(0,1).map(x=>rl('Next payment due',esc(x.l.lender)+' \u00B7 '+esc(dLabel(x.next)))).join('')}</div>
-<p class="hint" style="margin-top:12px">Figures start from September 2026. Park income counts money received on bills by check-in day and prepaid top-ups; paying from a prepaid card is not counted again.</p>`;
+<div class="panel" style="margin-top:14px"><h2>Loans</h2>${rl('Total outstanding',money(fsum(act2,x=>x.out)),1)}${rl('EMIs per month',money(fsum(act2.filter(x=>x.l.kind==='long'&&x.out>0),x=>Number(x.l.emi))))}${rl('Short-term loans outstanding',money(fsum(act2.filter(x=>x.l.kind==='short'),x=>x.out)))}${rl('Hand loans outstanding',money(fsum(act2.filter(x=>x.l.kind==='hand'),x=>x.out)))}${rl('EMIs due now',money(fsum(act2.filter(x=>x.l.kind==='long'),x=>x.dueNow)))}${act2.filter(x=>x.out>0&&x.next).sort((a,b)=>a.next.localeCompare(b.next)).slice(0,1).map(x=>rl('Next payment due',esc(x.l.lender)+' \u00B7 '+esc(dLabel(x.next)))).join('')}</div>
+<p class="hint" style="margin-top:12px">Park income is available from the day the tracker was started; earlier months show only the expenses you enter. Park income counts money received on bills by check-in day and prepaid top-ups; paying from a prepaid card is not counted again.</p>`;
 }else if(finTab==='att'){
 const days=dim(m),cur=finMonth===localDate(Date.now()).slice(0,7);
 body=`<div class="panel"><h2>Attendance \u00B7 ${esc(mLabel(m))}</h2><p class="hint" style="margin:0 0 10px">Tap a box to change: P present, A absent, H half day, L paid leave, blank not marked. Blank counts as present for salary.</p>
@@ -1720,20 +1735,21 @@ body=`<div class="panel"><h2>Salaries \u00B7 ${esc(mLabel(m))}</h2><p class="hin
 <div class="panel" style="margin-top:14px"><h2>Payments recorded for ${esc(mLabel(m))}</h2>${pl.length?pl.map(p=>{const e=F.emps.find(x=>x.id===p.emp_id)||{name:'?'};return `<div class="rline"><span>${esc(dLabel(p.paid_on))} \u00B7 ${esc(e.name)} \u00B7 ${p.kind==='advance'?'Advance':'Salary'}${p.note?' ('+esc(p.note)+')':''}</span><span><b>${money(Number(p.amount))}</b> <button class="mini bad" data-fa="del:fin_salary_payments:${p.id}" type="button">Remove</button></span></div>`}).join(''):'<p class="hint">No payments yet.</p>'}</div>`;
 }else if(finTab==='inc'){
 const inc=F.inc.filter(r=>r.day.slice(0,7)===m).sort((a,b)=>b.day.localeCompare(a.day)),en=F.ents.filter(x=>x.day.slice(0,7)===m).sort((a,b)=>b.day.localeCompare(a.day));
-body=`<div class="panel"><h2>Income and expenses \u00B7 ${esc(mLabel(m))}</h2><div class="acts" style="margin-bottom:10px"><button class="btn ghost" data-fa="ent:income" type="button">+ Add income</button><button class="btn ghost" data-fa="ent:expense" type="button">+ Add expense</button></div>
-${en.length?en.map(x=>`<div class="rline"><span>${esc(dLabel(x.day))} \u00B7 ${x.kind==='income'?'Income':'Expense'} \u00B7 ${esc(x.category||'-')}${x.note?' ('+esc(x.note)+')':''}</span><span><b class="${x.kind==='expense'?'neg':''}">${money(Number(x.amount))}</b> <button class="mini bad" data-fa="del:fin_entries:${x.id}" type="button">Remove</button></span></div>`).join(''):'<p class="hint">No manual entries this month.</p>'}</div>
+body=`<div class="panel"><h2>Income and expenses \u00B7 ${esc(mLabel(m))}</h2><div class="acts" style="margin-bottom:10px"><button class="btn ghost" data-fa="ent:income" type="button">+ Add income</button><button class="btn ghost" data-fa="ent:expense" type="button">+ Add expense</button><button class="btn ghost" data-fa="imp" type="button">Import expenses (CSV)</button></div>
+<div class="acts" style="margin-bottom:10px;align-items:end"><label class="field" style="margin:0"><span>Export period</span><select id="fExpRange"><option value="m">This month</option><option value="all">All months</option></select></label><button class="btn ghost" data-fa="exp:inc" type="button">Export income CSV</button><button class="btn ghost" data-fa="exp:exp" type="button">Export expenses CSV</button></div>
+${en.length?en.map(x=>`<div class="rline"><span>${esc(dLabel(x.day))} \u00B7 ${x.kind==='income'?'Income':'Expense'} \u00B7 ${esc(x.category||'-')}${x.method?' \u00B7 '+modeLbl(x.method):''}${x.note?' ('+esc(x.note)+')':''}</span><span><b class="${x.kind==='expense'?'neg':''}">${money(Number(x.amount))}</b> <button class="mini bad" data-fa="del:fin_entries:${x.id}" type="button">Remove</button></span></div>`).join(''):'<p class="hint">No manual entries this month.</p>'}</div>
 <div class="panel" style="margin-top:14px"><h2>Park income by day (automatic)</h2>${inc.length?inc.map(r=>rl(esc(dLabel(r.day))+' <span class="sub">bills: cash '+money(Number(r.bills_cash))+', UPI '+money(Number(r.bills_upi))+(Number(r.topup_cash)+Number(r.topup_upi)?' \u00B7 prepaid top-ups: cash '+money(Number(r.topup_cash))+', UPI '+money(Number(r.topup_upi)):'')+'</span>',money(Number(r.bills_cash)+Number(r.bills_upi)+Number(r.topup_cash)+Number(r.topup_upi)))).join(''):'<p class="hint">No park income recorded this month.</p>'}</div>`;
 }else{
 const ls=F.loans.map(l=>Object.assign({l},loanInfo(l)));
-const rows=ls.map(x=>`<tr><td>${esc(x.l.lender)}<span class="sub">${x.l.active?'':'Closed \u00B7 '}${x.l.kind==='short'?'Short-term':'EMI loan'}${x.l.note?' \u00B7 '+esc(x.l.note):''}</span></td><td class="num">${money(Number(x.l.principal))}</td><td class="num">${Number(x.l.rate)}%</td><td class="num">${x.l.kind==='long'?money(Number(x.l.emi)):'-'}</td><td class="num">${money(x.paidP)}</td><td class="num"><b>${money(x.out)}</b></td><td>${x.out>0&&x.next?esc(dLabel(x.next)):'-'}</td><td><button class="mini" data-fa="paylon:${x.l.id}" type="button">Record payment</button> <button class="mini" data-fa="editloan:${x.l.id}" type="button">Edit</button></td></tr>`).join('');
+const rows=ls.map(x=>`<tr><td>${esc(x.l.lender)}<span class="sub">${x.l.active?'':'Closed \u00B7 '}${x.l.kind==='short'?'Short-term':x.l.kind==='hand'?'Hand loan':'EMI loan'}${x.l.note?' \u00B7 '+esc(x.l.note):''}</span></td><td class="num">${money(Number(x.l.principal))}</td><td class="num">${Number(x.l.rate)}%<span class="sub">per ${x.l.rate_unit==='month'?'month':'year'}</span></td><td class="num">${x.l.kind==='long'?money(Number(x.l.emi)):'-'}</td><td class="num">${x.l.kind==='long'?(x.emisPaid+(x.tenure?' of '+x.tenure:'')+(x.emisLeft!=null?'<span class="sub">'+x.emisLeft+' left</span>':'')):'-'}</td><td class="num">${money(x.paidP)}</td><td class="num"><b>${money(x.out)}</b></td><td class="num">${x.out<=0?'-':x.l.kind==='long'?(x.dueNow>0?'<b class="neg">'+money(x.dueNow)+'</b><span class="sub">due now</span>':'<span class="sub">nothing due now</span>'):'<b>'+money(x.out)+'</b>'+(x.monthInt>0?'<span class="sub">interest about '+money(Math.round(x.monthInt))+' a month</span>':'')}</td><td>${x.out>0&&x.next?esc(dLabel(x.next)):'-'}</td><td><button class="mini" data-fa="paylon:${x.l.id}" type="button">Record payment</button> <button class="mini" data-fa="editloan:${x.l.id}" type="button">Edit</button></td></tr>`).join('');
 const live=ls.filter(x=>x.l.active);
 const lp=F.lpays.slice().sort((a,b)=>b.paid_on.localeCompare(a.paid_on)).slice(0,15);
-body=`<div class="panel"><h2>Loans</h2>${rl('Total outstanding',money(fsum(live,x=>x.out)),1)}${rl('EMIs per month',money(fsum(live.filter(x=>x.l.kind==='long'&&x.out>0),x=>Number(x.l.emi))))}${rl('Short-term loans outstanding',money(fsum(live.filter(x=>x.l.kind==='short'),x=>x.out)))}<div class="acts" style="margin:12px 0"><button class="btn ghost" data-fa="addloan" type="button">+ Add loan</button></div>${tbl(['Lender','Borrowed / outstanding at start','Rate (yearly)','EMI','Principal repaid','Outstanding','Next due',''],rows)}</div>
-<div class="panel" style="margin-top:14px"><h2>Recent loan payments</h2>${lp.length?lp.map(p=>{const l=F.loans.find(x=>x.id===p.loan_id)||{lender:'?'};return `<div class="rline"><span>${esc(dLabel(p.paid_on))} \u00B7 ${esc(l.lender)} \u00B7 principal ${money(Number(p.principal_part))}, interest ${money(Number(p.interest_part))}</span><span><b>${money(Number(p.amount))}</b> <button class="mini bad" data-fa="del:fin_loan_payments:${p.id}" type="button">Remove</button></span></div>`}).join(''):'<p class="hint">No payments yet.</p>'}</div>`;
+body=`<div class="panel"><h2>Loans</h2>${rl('Total outstanding',money(fsum(live,x=>x.out)),1)}${rl('EMIs per month',money(fsum(live.filter(x=>x.l.kind==='long'&&x.out>0),x=>Number(x.l.emi))))}${rl('Short-term loans outstanding',money(fsum(live.filter(x=>x.l.kind==='short'),x=>x.out)))}${rl('Hand loans outstanding',money(fsum(live.filter(x=>x.l.kind==='hand'),x=>x.out)))}${rl('EMIs due now',money(fsum(live.filter(x=>x.l.kind==='long'),x=>x.dueNow)),1)}<div class="acts" style="margin:12px 0"><button class="btn ghost" data-fa="addloan" type="button">+ Add loan</button><button class="btn ghost" data-fa="addloan:hand" type="button">+ Add hand loan</button></div>${tbl(['Lender','Borrowed / outstanding at start','Rate','EMI','EMIs paid','Principal repaid','Outstanding','Present due','Next due',''],rows)}</div>
+<div class="panel" style="margin-top:14px"><h2>Recent loan payments</h2>${lp.length?lp.map(p=>{const l=F.loans.find(x=>x.id===p.loan_id)||{lender:'?'};return `<div class="rline"><span>${esc(dLabel(p.paid_on))} \u00B7 ${esc(l.lender)} \u00B7 principal ${money(Number(p.principal_part))}, interest ${money(Number(p.interest_part))}${p.method?' \u00B7 '+modeLbl(p.method):''}</span><span><b>${money(Number(p.amount))}</b> <button class="mini bad" data-fa="del:fin_loan_payments:${p.id}" type="button">Remove</button></span></div>`}).join(''):'<p class="hint">No payments yet.</p>'}</div>`;
 }
-root.innerHTML=`<div class="fin-top"><h2 style="margin:0">Finance (private)</h2><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label class="field" style="margin:0"><span>Month</span><input id="fMonth" type="month" min="2026-09" value="${m}"></label><button class="btn ghost" data-fa="pw" type="button">Change password</button><button class="btn primary" data-fa="close" type="button">Lock and close</button></div></div><div class="fin-tabs">${tabs.map(t=>`<button class="btn ghost" data-ft="${t[0]}" aria-selected="${finTab===t[0]}" type="button">${t[1]}</button>`).join('')}</div>${body}`;
+root.innerHTML=`<div class="fin-top"><h2 style="margin:0">Finance (private)</h2><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label class="field" style="margin:0"><span>Month</span><input id="fMonth" type="month" min="2025-01" value="${m}"></label><button class="btn ghost" data-fa="pw" type="button">Change password</button><button class="btn primary" data-fa="close" type="button">Lock and close</button></div></div><div class="fin-tabs">${tabs.map(t=>`<button class="btn ghost" data-ft="${t[0]}" aria-selected="${finTab===t[0]}" type="button">${t[1]}</button>`).join('')}</div>${body}`;
 }
-$('#finRoot').addEventListener('change',e=>{if(e.target.id==='fMonth'&&e.target.value&&e.target.value>='2026-09'){finMonth=e.target.value;finRender()}});
+$('#finRoot').addEventListener('change',e=>{if(e.target.id==='fMonth'&&e.target.value&&e.target.value>='2025-01'){finMonth=e.target.value;finRender()}});
 $('#finRoot').addEventListener('click',async e=>{
 const t=e.target.closest('[data-ft]');if(t){finTab=t.dataset.ft;finRender();return}
 if(e.target.id==='fClose'){finOK=false;$('#finRoot').hidden=true;$('#finRoot').innerHTML='';return}
@@ -1750,22 +1766,102 @@ askForm(e2?'Edit employee':'Add employee',[{k:'name',label:'Name',value:e2?e2.na
 if(!v.name.trim()){toast('Enter the name.',true);return false}
 await sv('fin_employees',{id:e2?e2.id:newId(),name:v.name.trim(),role:v.role.trim(),monthly_salary:num(v.sal),pay_day:Math.min(28,Math.max(1,parseInt(v.pd,10)||1)),join_date:v.jd||null,active:v.act==='1'})})}
 else if(a==='paysal'||a==='adv'){const e2=F.emps.find(z=>z.id===x),s=empMonth(e2,finMonth),adv=a==='adv';
-askForm((adv?'Advance for ':'Pay salary to ')+e2.name,[{k:'amt',label:'Amount',type:'number',min:1,step:1,value:adv?'':s.due},{k:'date',label:'Date paid',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Record',async v=>{
+askForm((adv?'Advance for ':'Pay salary to ')+e2.name,[{k:'amt',label:'Amount',type:'number',min:1,step:1,value:adv?'':s.due},{k:'mode',label:'Paid by',type:'select',opts:FIN_MODES,value:'cash'},{k:'date',label:'Date paid',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Record',async v=>{
 if(num(v.amt)<=0){toast('Enter the amount.',true);return false}
-await sv('fin_salary_payments',{id:newId(),emp_id:e2.id,month:finMonth,amount:num(v.amt),kind:adv?'advance':'salary',paid_on:v.date||today,note:v.note.trim()||null})},'For '+mLabel(finMonth)+'. Salary due now: '+money(s.due))}
-else if(a==='ent'){askForm(x==='income'?'Add income':'Add expense',[{k:'amt',label:'Amount',type:'number',min:1,step:1},{k:'cat',label:'Category (rent, electricity, repairs, ...)'},{k:'date',label:'Date',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Save',async v=>{
-if(num(v.amt)<=0){toast('Enter the amount.',true);return false}if((v.date||today)<FIN_FROM){toast('Entries start from 1 Sep 2026.',true);return false}
-await sv('fin_entries',{id:newId(),day:v.date||today,kind:x,category:v.cat.trim()||null,amount:num(v.amt),note:v.note.trim()||null})})}
+await sv('fin_salary_payments',{id:newId(),emp_id:e2.id,month:finMonth,amount:num(v.amt),kind:adv?'advance':'salary',paid_on:v.date||today,method:v.mode,note:v.note.trim()||null})},'For '+mLabel(finMonth)+'. Salary due now: '+money(s.due))}
+else if(a==='ent'){askForm(x==='income'?'Add income':'Add expense',[{k:'amt',label:'Amount',type:'number',min:1,step:1},{k:'cat',label:'Category',type:'select',opts:(x==='income'?FIN_INC_CATS:FIN_EXP_CATS).map(c=>[c,c]),value:x==='income'?'Other income':'Other'},{k:'mode',label:x==='income'?'Received by':'Paid by',type:'select',opts:FIN_MODES,value:'cash'},{k:'date',label:'Date',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Save',async v=>{
+if(num(v.amt)<=0){toast('Enter the amount.',true);return false}if((v.date||today)<FIN_FROM){toast('Dates before January 2025 are not accepted.',true);return false}
+await sv('fin_entries',{id:newId(),day:v.date||today,kind:x,category:v.cat,method:v.mode,amount:num(v.amt),note:v.note.trim()||null})})}
 else if(a==='addloan'||a==='editloan'){const l=a==='editloan'?F.loans.find(z=>z.id===x):null;
-askForm(l?'Edit loan':'Add loan',[{k:'lender',label:'Lender / bank / person',value:l?l.lender:''},{k:'kind',label:'Type',type:'select',opts:[['long','EMI loan'],['short','Short-term loan']],value:l?l.kind:'long'},{k:'pr',label:'Amount borrowed, or outstanding when you start tracking',type:'number',min:0,step:1,value:l?l.principal:''},{k:'rate',label:'Interest rate per year (%)',type:'number',min:0,step:0.1,value:l?l.rate:0},{k:'emi',label:'EMI per month (EMI loans)',type:'number',min:0,step:1,value:l?l.emi:0},{k:'eday',label:'EMI day of the month (1 to 28)',type:'number',min:1,step:1,value:l?l.emi_day:1},{k:'due',label:'Due date (short-term loans)',type:'date',value:l&&l.due_date?l.due_date:''},{k:'note',label:'Note',value:l&&l.note?l.note:''},{k:'act',label:'Status',type:'select',opts:[['1','Running'],['0','Closed']],value:l&&!l.active?'0':'1'}],'Save',async v=>{
+askForm(l?'Edit loan':'Add loan',[{k:'lender',label:'Lender / bank / person',value:l?l.lender:''},{k:'kind',label:'Type',type:'select',opts:[['long','EMI loan'],['short','Short-term loan'],['hand','Hand loan (from a person)']],value:l?l.kind:(x==='hand'?'hand':'long')},{k:'pr',label:'Amount borrowed, or outstanding when you start tracking',type:'number',min:0,step:1,value:l?l.principal:''},{k:'rate',label:'Interest rate (%)',type:'number',min:0,step:0.1,value:l?l.rate:0},{k:'ru',label:'Rate is per',type:'select',opts:[['year','Year'],['month','Month (usual for hand loans)']],value:l?l.rate_unit||'year':'year'},{k:'emi',label:'EMI per month (EMI loans)',type:'number',min:0,step:1,value:l?l.emi:0},{k:'eday',label:'EMI day of the month (1 to 28)',type:'number',min:1,step:1,value:l?l.emi_day:1},{k:'ten',label:'Total number of EMIs (EMI loans)',type:'number',min:0,step:1,value:l?l.tenure:0},{k:'paidn',label:'EMIs already paid before using this tracker',type:'number',min:0,step:1,value:l?l.emis_paid:0},{k:'due',label:'Due date (short-term loans)',type:'date',value:l&&l.due_date?l.due_date:''},{k:'note',label:'Note',value:l&&l.note?l.note:''},{k:'act',label:'Status',type:'select',opts:[['1','Running'],['0','Closed']],value:l&&!l.active?'0':'1'}],'Save',async v=>{
 if(!v.lender.trim()){toast('Enter the lender.',true);return false}
-await sv('fin_loans',{id:l?l.id:newId(),lender:v.lender.trim(),kind:v.kind,principal:num(v.pr),rate:num(v.rate),emi:num(v.emi),emi_day:Math.min(28,Math.max(1,parseInt(v.eday,10)||1)),start_date:l?l.start_date:today,due_date:v.due||null,note:v.note.trim()||null,active:v.act==='1'})})}
-else if(a==='paylon'){const l=F.loans.find(z=>z.id===x),li=loanInfo(l),intr=Math.round(li.out*Number(l.rate)/1200);
-askForm('Record payment: '+l.lender,[{k:'amt',label:'Amount paid',type:'number',min:1,step:1,value:l.kind==='long'?l.emi:''},{k:'int',label:'of which interest',type:'number',min:0,step:1,value:l.kind==='long'?intr:0},{k:'date',label:'Date paid',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Record',async v=>{
+await sv('fin_loans',{id:l?l.id:newId(),lender:v.lender.trim(),kind:v.kind,principal:num(v.pr),rate:num(v.rate),emi:num(v.emi),emi_day:Math.min(28,Math.max(1,parseInt(v.eday,10)||1)),rate_unit:v.ru,tenure:Math.max(0,parseInt(v.ten,10)||0),emis_paid:Math.max(0,parseInt(v.paidn,10)||0),start_date:l?l.start_date:today,due_date:v.due||null,note:v.note.trim()||null,active:v.act==='1'})})}
+else if(a==='paylon'){const l=F.loans.find(z=>z.id===x),li=loanInfo(l),intr=Math.round(li.monthInt);
+askForm('Record payment: '+l.lender,[{k:'amt',label:'Amount paid',type:'number',min:1,step:1,value:l.kind==='long'?l.emi:''},{k:'int',label:'of which interest',type:'number',min:0,step:1,value:l.kind==='long'?intr:0},{k:'mode',label:'Paid by',type:'select',opts:FIN_MODES,value:'cash'},{k:'date',label:'Date paid',type:'date',value:today},{k:'note',label:'Note (optional)'}],'Record',async v=>{
 const amt=num(v.amt),i=Math.min(amt,num(v.int));if(amt<=0){toast('Enter the amount.',true);return false}
-await sv('fin_loan_payments',{id:newId(),loan_id:l.id,paid_on:v.date||today,amount:amt,principal_part:amt-i,interest_part:i,note:v.note.trim()||null})},'Outstanding now: '+money(li.out)+'. Interest is suggested from the rate; change it if your statement differs. Principal = amount minus interest.')}
+await sv('fin_loan_payments',{id:newId(),loan_id:l.id,paid_on:v.date||today,amount:amt,principal_part:amt-i,interest_part:i,method:v.mode,note:v.note.trim()||null})},'Outstanding now: '+money(li.out)+'. Interest is suggested from the rate; change it if your statement differs. Principal = amount minus interest.')}
+else if(a==='exp'){finExport(x)}
+else if(a==='imp'){finImportStart()}
 else if(a==='del'&&confirm('Remove this entry?')){await B.del(x,{id:y});await finReload()}
 });
+
+function finExport(which){
+const all=($('#fExpRange')||{}).value==='all',inM=d=>all||d.slice(0,7)===finMonth,tag=all?'all-months':finMonth;
+if(which==='inc'){
+const days={},get=d=>days[d]||(days[d]={bc:0,bu:0,tc:0,tu:0,oc:0,ou:0,oo:0});
+F.inc.filter(r=>inM(r.day)).forEach(r=>{const o=get(r.day);o.bc+=Number(r.bills_cash);o.bu+=Number(r.bills_upi);o.tc+=Number(r.topup_cash);o.tu+=Number(r.topup_upi)});
+F.ents.filter(x=>x.kind==='income'&&inM(x.day)).forEach(x=>{const o=get(x.day),a2=Number(x.amount);if(x.method==='cash')o.oc+=a2;else if(x.method==='upi')o.ou+=a2;else o.oo+=a2});
+const tot=new Array(11).fill(0);tot[0]='TOTAL';
+const rows=Object.keys(days).sort().map(d=>{const o=days[d],c=o.bc+o.tc+o.oc,u=o.bu+o.tu+o.ou,r=[d,o.bc,o.bu,o.tc,o.tu,o.oc,o.ou,o.oo,c,u,c+u+o.oo];for(let i=1;i<11;i++)tot[i]+=r[i];return r});
+exportCsv('UFH-income-'+tag+'.csv',['Date','Park bills - Cash','Park bills - UPI','Prepaid top-up - Cash','Prepaid top-up - UPI','Other income - Cash','Other income - UPI','Other income - Bank / not stated','Total Cash','Total UPI','Total income'],rows.concat([tot]));
+}else{
+const L=[];
+F.ents.filter(x=>x.kind==='expense'&&inM(x.day)).forEach(x=>L.push({d:x.day,c:x.category||'Other',n:x.note||'',m:x.method,a:Number(x.amount),i:''}));
+F.pays.filter(p=>inM(p.paid_on)).forEach(p=>{const e=F.emps.find(z=>z.id===p.emp_id)||{name:'?'};L.push({d:p.paid_on,c:p.kind==='advance'?'Salary advance':'Salary',n:e.name+' ('+p.month+')'+(p.note?' '+p.note:''),m:p.method,a:Number(p.amount),i:''})});
+F.lpays.filter(p=>inM(p.paid_on)).forEach(p=>{const l=F.loans.find(z=>z.id===p.loan_id)||{lender:'?',kind:'long'};L.push({d:p.paid_on,c:l.kind==='long'?'EMI':l.kind==='hand'?'Hand loan repayment':'Short-term loan repayment',n:l.lender+(p.note?' '+p.note:''),m:p.method,a:Number(p.amount),i:Number(p.interest_part)})});
+L.sort((a,b)=>a.d.localeCompare(b.d));
+const tot=['TOTAL','','','',0,0,0,0,0];
+const rows=L.map(x=>{const r=[x.d,x.c,x.n,modeLbl(x.m),x.m==='cash'?x.a:0,x.m==='upi'?x.a:0,x.m==='cash'||x.m==='upi'?0:x.a,x.a,x.i];for(let i=4;i<9;i++)tot[i]+=Number(r[i])||0;return r});
+exportCsv('UFH-expenses-'+tag+'.csv',['Date','Category','Description','Mode','Cash','UPI','Bank / not stated','Amount','Of which interest'],rows.concat([tot]));
+}
+}
+function parseCsv(t){
+t=t.replace(/^\uFEFF/,'');const first=t.split(/\r?\n/)[0]||'',dl=(first.split('\t').length>first.split(',').length)?'\t':(first.split(';').length>first.split(',').length?';':',');
+const rows=[];let r=[],c='',q=false;
+for(let i=0;i<t.length;i++){const ch=t[i];
+if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}
+else if(ch==='"')q=true;
+else if(ch===dl){r.push(c);c=''}
+else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);c='';if(r.some(x=>x.trim()!==''))rows.push(r);r=[]}
+else c+=ch}
+r.push(c);if(r.some(x=>x.trim()!==''))rows.push(r);return rows;
+}
+function finDate(s){
+s=String(s||'').trim();let m;
+if((m=s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/)))return fmtD(+m[1],+m[2],+m[3]);
+if((m=s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2}|\d{4})$/)))return fmtD(m[3].length===2?2000+ +m[3]:+m[3],+m[2],+m[1]);
+const mons=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+if((m=s.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,})[a-z]*[\s,-]+(\d{2}|\d{4})$/))){const mi=mons.indexOf(m[2].slice(0,3).toLowerCase());if(mi>=0)return fmtD(m[3].length===2?2000+ +m[3]:+m[3],mi+1,+m[1])}
+return null;
+}
+function fmtD(y,mo,d){if(mo<1||mo>12||d<1||d>31)return null;const dt=new Date(y,mo-1,d);if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return null;return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
+function finCat(raw){
+const s=String(raw||'').trim(),l=s.toLowerCase();
+const map=[[/salar|wage|payroll|staff/,'Salary'],[/e-?bill|electric|\beb\b|current bill|power/,'E-bill'],[/rent/,'Rent'],[/interest/,'Interest'],[/\bemi\b|instal/,'EMI'],[/water/,'Water'],[/repair|maint/,'Repairs & maintenance'],[/clean|house ?keep/,'Cleaning'],[/snack|suppl|canteen|grocer/,'Snacks & supplies'],[/market|advert|\bads?\b|promo/,'Marketing'],[/transport|fuel|petrol|diesel|travel/,'Transport']];
+for(const [re,c] of map)if(re.test(l))return {cat:c,extra:''};
+return {cat:'Other',extra:s&&l!=='other'?s:''};
+}
+function finMode(raw){const l=String(raw||'').toLowerCase();return /upi|gpay|google ?pay|phone ?pe|paytm|online/.test(l)?'upi':/cash/.test(l)?'cash':/bank|neft|imps|rtgs|transfer|cheque|check|card/.test(l)?'bank':null}
+function finImportStart(){
+openDlg(`<h2>Import expenses from a CSV file</h2><p class="sub-line">Use a file with these columns: <b>Date, Category, Amount, Mode, Note</b>. Dates can be 05/10/2026, 05-10-2026 or 2026-10-05. Mode can be Cash, UPI or Bank. Categories like salary, e-bill, rent, interest and EMI are matched automatically. Rows already saved are skipped. In Excel, choose Save as CSV.</p><div class="dlg-actions"><button class="btn ghost" id="fiNo">Cancel</button><button class="btn ghost" id="fiTpl">Download template</button><button class="btn primary" id="fiGo">Choose CSV file</button></div>`);
+$('#fiNo').onclick=closeDlg;
+$('#fiTpl').onclick=()=>exportCsv('UFH-expense-import-template.csv',['Date','Category','Amount','Mode','Note'],[['2026-10-05','Rent','25000','UPI','October rent'],['2026-10-07','E-bill','8400','Cash','September bill'],['2026-10-10','Salary','12000','UPI','Ravi']]);
+$('#fiGo').onclick=()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.csv,text/csv,text/plain';inp.id='finFile';inp.style.display='none';document.body.appendChild(inp);inp.onchange=async()=>{const f=inp.files[0];inp.remove();if(f)finImportPreview(await f.text())};inp.click()};
+}
+function finImportPreview(text){
+const rows=parseCsv(text);if(rows.length<1){toast('The file is empty.',true);return}
+const H=rows[0].map(x=>x.trim().toLowerCase()),has=H.some(x=>/date|amount|categor/.test(x)),idx=(re,def)=>{const i=H.findIndex(x=>re.test(x));return has?i:def};
+const ci={d:idx(/date/,0),c:idx(/categor|head|type/,1),a:idx(/amount|amt|rs|value/,2),m:idx(/mode|method|paid/,3),n:idx(/note|desc|remark|detail/,4)};
+const today=localDate(Date.now()),good=[],bad=[],dups=[];
+rows.slice(has?1:0).forEach((r,k)=>{
+const line=k+(has?2:1),d=finDate(r[ci.d]),amt=num(String(r[ci.a]||'').replace(/[₹,\s]|rs\.?/gi,'')),cm=finCat(r[ci.c]),mode=ci.m>=0?finMode(r[ci.m]):null;
+if(!d){bad.push('Row '+line+': date not understood ('+(r[ci.d]||'blank')+')');return}
+if(d<FIN_FROM||d>today){bad.push('Row '+line+': date '+d+' is outside the allowed range');return}
+if(!(amt>0)){bad.push('Row '+line+': amount missing');return}
+const note=[ci.n>=0?String(r[ci.n]||'').trim():'',cm.extra].filter(Boolean).join(' - ')||null;
+const row={id:newId(),day:d,kind:'expense',category:cm.cat,amount:amt,method:mode,note};
+if(F.ents.some(x=>x.kind==='expense'&&x.day===d&&Number(x.amount)===amt&&(x.category||'')===cm.cat&&(x.note||null)===note)||good.some(x=>x.day===d&&x.amount===amt&&x.category===cm.cat&&x.note===note&&false))dups.push(row);else good.push(row);
+});
+const sum=good.reduce((s2,x)=>s2+x.amount,0),bycat={};good.forEach(x=>{bycat[x.category]=(bycat[x.category]||0)+x.amount});
+openDlg(`<h2>Import preview</h2><div class="rline"><span>Rows ready to import</span><b>${good.length}</b></div><div class="rline"><span>Total amount</span><b>${esc(money(sum))}</b></div><div class="rline"><span>Already saved (skipped)</span><b>${dups.length}</b></div><div class="rline"><span>Rows with problems (skipped)</span><b>${bad.length}</b></div>
+${Object.keys(bycat).length?'<div style="margin:8px 0">'+Object.keys(bycat).sort((a,b)=>bycat[b]-bycat[a]).map(k=>`<div class="rline"><span>${esc(k)}</span><span>${esc(money(bycat[k]))}</span></div>`).join('')+'</div>':''}
+${bad.length?'<p class="sub-line" style="color:var(--over)">'+bad.slice(0,6).map(esc).join('<br>')+(bad.length>6?'<br>and '+(bad.length-6)+' more':'')+'</p>':''}
+<div class="dlg-actions"><button class="btn ghost" id="fpNo">Cancel</button><button class="btn primary" id="fpOk"${good.length?'':' disabled'}>Import ${good.length} expense${good.length===1?'':'s'}</button></div>`);
+$('#fpNo').onclick=closeDlg;
+$('#fpOk').onclick=async()=>{$('#fpOk').disabled=true;let n=0;
+for(let i=0;i<good.length;i+=15){await Promise.all(good.slice(i,i+15).map(row=>B.save('fin_entries',row).then(()=>{n++}).catch(writeErr)))}
+closeDlg();await finReload();toast(n+' expense'+(n===1?'':'s')+' imported.')};
+}
 function renderPriceHistory(){
 const el=$('#priceHistory');if(!el)return;
 const vs=pricingVersions().slice().reverse(),now=Date.now(),cur=pricingRawAt(now);
@@ -2007,15 +2103,15 @@ else{openDlg(`<h2>Cancel booking for ${esc(b.name)}?</h2><p class="sub-line">${e
 $('#kNo').onclick=closeDlg;$('#kOk').onclick=()=>{B.patchBooking(b.id,{status:'cancelled'}).catch(writeErr);closeDlg();toast('Booking cancelled.')}}
 });
 /* quick expense (owner only, saved to Finance) */
-const EXP_CATS=['Rent','Electricity','Water','Repairs & maintenance','Cleaning','Snacks & supplies','Marketing','Transport','Salaries & advances','Other'];
+const EXP_CATS=FIN_EXP_CATS;
 function updExpBtn(){const b=$('#expBtn');if(b)b.hidden=!finIsOwner()}
 $('#expBtn').addEventListener('click',()=>{
 if(!finIsOwner())return;
 const today=localDate(Date.now());
-askForm('Add expense',[{k:'amt',label:'Amount (\u20B9)',type:'number',min:1,step:1},{k:'cat',label:'Category',type:'select',opts:EXP_CATS.map(c=>[c,c]),value:'Other'},{k:'note',label:'Note (optional)'},{k:'date',label:'Date',type:'date',value:today,max:today}],'Save expense',async v=>{
+askForm('Add expense',[{k:'amt',label:'Amount (\u20B9)',type:'number',min:1,step:1},{k:'cat',label:'Category',type:'select',opts:EXP_CATS.map(c=>[c,c]),value:'Other'},{k:'mode',label:'Paid by',type:'select',opts:FIN_MODES,value:'cash'},{k:'note',label:'Note (optional)'},{k:'date',label:'Date',type:'date',value:today,max:today}],'Save expense',async v=>{
 if(num(v.amt)<=0){toast('Enter the amount.',true);return false}
-const d=v.date||today;if(d<FIN_FROM){toast('Entries start from 1 Sep 2026.',true);return false}
-await B.save('fin_entries',{id:newId(),day:d,kind:'expense',category:v.cat,amount:num(v.amt),note:v.note.trim()||null});
+const d=v.date||today;if(d<FIN_FROM){toast('Dates before January 2025 are not accepted.',true);return false}
+await B.save('fin_entries',{id:newId(),day:d,kind:'expense',category:v.cat,method:v.mode,amount:num(v.amt),note:v.note.trim()||null});
 toast('Expense of '+money(num(v.amt))+' saved ('+v.cat+').')},'Saved to Finance. Only the owner can see it.');
 });
 (async function boot(){
