@@ -1632,7 +1632,7 @@ $('#rDate').addEventListener('change',renderReport);
 $('#rPrint').addEventListener('click',()=>{if(!repData)return;const st=settings;printHtml(`<section class="inv"><div class="ih"><div><img src="${LOGO}" alt=""><h1>${esc(st.name)}</h1><p>Daily closing report</p></div><div style="text-align:right"><p>Date: ${esc($('#rDate').value)}</p></div></div>${repData.map(x=>`<h3>${esc(x.h)}</h3><table><tbody>${x.r.map(r=>`<tr><td>${esc(r[0])}</td><td class="n">${esc(String(r[1]))}</td></tr>`).join('')}</tbody></table>`).join('')}</section>`,'Daily report '+$('#rDate').value)});
 /* ===== hidden finance page (owner only, own password) ===== */
 const FIN_FROM='2025-01-01';
-const FIN_EXP_CATS=['Salary','E-bill','Rent','Interest','EMI','Water','Repairs & maintenance','Cleaning','Snacks & supplies','Marketing','Transport','Other'];
+const FIN_EXP_CATS=['Salary','E-bill','Rent','Interest','EMI','Water','Repairs & maintenance','Cleaning','Snacks & supplies','Marketing','Transport','Material purchase','Hand loan payment','Other'];
 const FIN_INC_CATS=['Party / event','Canteen / snacks','Other income'];
 const FIN_MODES=[['cash','Cash'],['upi','UPI'],['bank','Bank transfer']];
 const modeLbl=m=>m==='cash'?'Cash':m==='upi'?'UPI':m==='bank'?'Bank transfer':'Not stated';
@@ -1827,7 +1827,7 @@ return null;
 function fmtD(y,mo,d){if(mo<1||mo>12||d<1||d>31)return null;const dt=new Date(y,mo-1,d);if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return null;return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
 function finCat(raw){
 const s=String(raw||'').trim(),l=s.toLowerCase();
-const map=[[/salar|wage|payroll|staff/,'Salary'],[/e-?bill|electric|\beb\b|current bill|power/,'E-bill'],[/rent/,'Rent'],[/interest/,'Interest'],[/\bemi\b|instal/,'EMI'],[/water/,'Water'],[/repair|maint/,'Repairs & maintenance'],[/clean|house ?keep/,'Cleaning'],[/snack|suppl|canteen|grocer/,'Snacks & supplies'],[/market|advert|\bads?\b|promo/,'Marketing'],[/transport|fuel|petrol|diesel|travel/,'Transport']];
+const map=[[/salar|wage|payroll|staff/,'Salary'],[/e-?bill|electric|\beb\b|current bill|power/,'E-bill'],[/rent/,'Rent'],[/interest/,'Interest'],[/\bemi\b|instal/,'EMI'],[/water/,'Water'],[/repair|maint/,'Repairs & maintenance'],[/clean|house ?keep/,'Cleaning'],[/snack|suppl|canteen|grocer/,'Snacks & supplies'],[/market|advert|\bads?\b|promo/,'Marketing'],[/transport|fuel|petrol|diesel|travel/,'Transport'],[/material|purchase/,'Material purchase'],[/hand ?loan|credit ?card/,'Hand loan payment']];
 for(const [re,c] of map)if(re.test(l))return {cat:c,extra:''};
 return {cat:'Other',extra:s&&l!=='other'?s:''};
 }
