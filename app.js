@@ -287,6 +287,8 @@ walletAdjust:async(c,d,n,by)=>{await ok(client.rpc('wallet_adjust',{p_card:c,p_d
 rows:async(t,q)=>{q=q||{};let r=client.from(t).select('*');(q.eq||[]).forEach(e=>{r=r.eq(e[0],e[1])});(q.gte||[]).forEach(e=>{r=r.gte(e[0],e[1])});(q.order||[]).forEach(o=>{r=r.order(o)});return (await ok(r))||[]},
 save:async(t,row,conf)=>{await ok(client.from(t).upsert(row,{onConflict:conf||'id'}))},
 del:async(t,m)=>{let r=client.from(t).delete();Object.keys(m).forEach(k=>{r=r.eq(k,m[k])});await ok(r)},
+skAdd:async r=>{await ok(client.from('sock_tx').insert(r))},
+skCfg:async rows=>{await ok(client.from('sock_cfg').upsert(rows,{onConflict:'size'}))},
 rpcRows:async(n,a)=>(await ok(client.rpc(n,a)))||[],
 saveOffers:async list=>{await ok(client.from('app_pricing').upsert({id:'offers',data:{offers:list}},{onConflict:'id'}))},
 saveDrafts:async list=>{await ok(client.from('app_pricing').upsert({id:'drafts',data:{drafts:list}},{onConflict:'id'}))},
@@ -1632,7 +1634,7 @@ $('#rDate').addEventListener('change',renderReport);
 $('#rPrint').addEventListener('click',()=>{if(!repData)return;const st=settings;printHtml(`<section class="inv"><div class="ih"><div><img src="${LOGO}" alt=""><h1>${esc(st.name)}</h1><p>Daily closing report</p></div><div style="text-align:right"><p>Date: ${esc($('#rDate').value)}</p></div></div>${repData.map(x=>`<h3>${esc(x.h)}</h3><table><tbody>${x.r.map(r=>`<tr><td>${esc(r[0])}</td><td class="n">${esc(String(r[1]))}</td></tr>`).join('')}</tbody></table>`).join('')}</section>`,'Daily report '+$('#rDate').value)});
 /* ===== hidden finance page (owner only, own password) ===== */
 const FIN_FROM='2025-01-01';
-const FIN_EXP_CATS=['Salary','E-bill','Rent','Interest','EMI','Water','Repairs & maintenance','Cleaning','Snacks & supplies','Marketing','Transport','Material purchase','Hand loan payment','Other'];
+const FIN_EXP_CATS=['Salary','E-bill','Rent','Interest','EMI','Water','Repairs & maintenance','Cleaning','Snacks & supplies','Marketing','Transport','Material purchase','Hand loan payment','Internet & phone','Taxes & licenses','Office supplies','Other'];
 const FIN_INC_CATS=['Party / event','Canteen / snacks','Other income'];
 const FIN_MODES=[['cash','Cash'],['upi','UPI'],['bank','Bank transfer']];
 const modeLbl=m=>m==='cash'?'Cash':m==='upi'?'UPI':m==='bank'?'Bank transfer':'Not stated';
@@ -1674,8 +1676,8 @@ finOK=true;await finLoad();finRender();
 $('#fpw').addEventListener('keydown',e=>{if(e.key==='Enter')$('#fGo').click()});
 }
 async function finLoad(){
-const [emps,att,pays,ents,loans,lpays,inc]=await Promise.all([B.rows('fin_employees',{order:['name']}),B.rows('fin_attendance',{gte:[['day',FIN_FROM]]}),B.rows('fin_salary_payments',{gte:[['paid_on',FIN_FROM]]}),B.rows('fin_entries',{gte:[['day',FIN_FROM]]}),B.rows('fin_loans',{order:['lender']}),B.rows('fin_loan_payments',{}),B.rpcRows('fin_income_daily',{p_from:FIN_FROM})]);
-F={emps,att,pays,ents,loans,lpays,inc};
+const [emps,att,pays,ents,loans,lpays,inc,vis]=await Promise.all([B.rows('fin_employees',{order:['name']}),B.rows('fin_attendance',{gte:[['day',FIN_FROM]]}),B.rows('fin_salary_payments',{gte:[['paid_on',FIN_FROM]]}),B.rows('fin_entries',{gte:[['day',FIN_FROM]]}),B.rows('fin_loans',{order:['lender']}),B.rows('fin_loan_payments',{}),B.rpcRows('fin_income_daily',{p_from:FIN_FROM}),B.rpcRows('fin_visit_stats',{p_from:FIN_FROM}).catch(()=>[])]);
+F={emps,att,pays,ents,loans,lpays,inc,vis};
 }
 const finReload=async()=>{await finLoad();finRender()};
 function empMonth(e,m){
@@ -1701,7 +1703,7 @@ return {paidP,out,next,dueNow,emisPaid,tenure,emisLeft:tenure>0?Math.max(0,tenur
 const tbl=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${heads.length}" style="text-align:center;color:var(--muted);padding:20px">Nothing yet</td></tr>`}</tbody></table></div>`;
 const rl=(a,b,t)=>`<div class="rline${t?' t':''}"><span>${a}</span><b>${b}</b></div>`;
 function finRender(){
-const root=$('#finRoot'),m=finMonth,tabs=[['over','Overview'],['att','Attendance'],['sal','Salaries'],['inc','Income & expenses'],['loan','Loans']];
+const root=$('#finRoot'),m=finMonth,tabs=[['over','Overview'],['dash','Dashboard'],['att','Attendance'],['sal','Salaries'],['inc','Income & expenses'],['loan','Loans']];
 const act=F.emps.filter(e=>e.active);
 let body='';
 if(finTab==='over'){
@@ -1723,6 +1725,8 @@ ${catPanel}
 <div class="panel" style="margin-top:14px"><h2>Salaries</h2>${rl('Still to pay for this month',money(sd))}${act.length?rl('Next salary date',esc(dLabel(nextPay(act[0],m)))):''}</div>
 <div class="panel" style="margin-top:14px"><h2>Loans</h2>${rl('Total outstanding',money(fsum(act2,x=>x.out)),1)}${rl('EMIs per month',money(fsum(act2.filter(x=>x.l.kind==='long'&&x.out>0),x=>Number(x.l.emi))))}${rl('Short-term loans outstanding',money(fsum(act2.filter(x=>x.l.kind==='short'),x=>x.out)))}${rl('Hand loans outstanding',money(fsum(act2.filter(x=>x.l.kind==='hand'),x=>x.out)))}${rl('EMIs due now',money(fsum(act2.filter(x=>x.l.kind==='long'),x=>x.dueNow)))}${act2.filter(x=>x.out>0&&x.next).sort((a,b)=>a.next.localeCompare(b.next)).slice(0,1).map(x=>rl('Next payment due',esc(x.l.lender)+' \u00B7 '+esc(dLabel(x.next)))).join('')}</div>
 <p class="hint" style="margin-top:12px">Park income is available from the day the tracker was started; earlier months show only the expenses you enter. Park income counts money received on bills by check-in day and prepaid top-ups; paying from a prepaid card is not counted again.</p>`;
+}else if(finTab==='dash'){
+body=finDashBody(m);
 }else if(finTab==='att'){
 const days=dim(m),cur=finMonth===localDate(Date.now()).slice(0,7);
 body=`<div class="panel"><h2>Attendance \u00B7 ${esc(mLabel(m))}</h2><p class="hint" style="margin:0 0 10px">Tap a box to change: P present, A absent, H half day, L paid leave, blank not marked. Blank counts as present for salary.</p>
@@ -1827,7 +1831,7 @@ return null;
 function fmtD(y,mo,d){if(mo<1||mo>12||d<1||d>31)return null;const dt=new Date(y,mo-1,d);if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return null;return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
 function finCat(raw){
 const s=String(raw||'').trim(),l=s.toLowerCase();
-const map=[[/salar|wage|payroll|staff/,'Salary'],[/e-?bill|electric|\beb\b|current bill|power/,'E-bill'],[/rent/,'Rent'],[/interest/,'Interest'],[/\bemi\b|instal/,'EMI'],[/water/,'Water'],[/repair|maint/,'Repairs & maintenance'],[/clean|house ?keep/,'Cleaning'],[/snack|suppl|canteen|grocer/,'Snacks & supplies'],[/market|advert|\bads?\b|promo/,'Marketing'],[/transport|fuel|petrol|diesel|travel/,'Transport'],[/material|purchase/,'Material purchase'],[/hand ?loan|credit ?card/,'Hand loan payment']];
+const map=[[/salar|wage|payroll|staff/,'Salary'],[/e-?bill|electric|\beb\b|current bill|power/,'E-bill'],[/rent/,'Rent'],[/interest/,'Interest'],[/\bemi\b|instal/,'EMI'],[/water/,'Water'],[/repair|maint/,'Repairs & maintenance'],[/clean|house ?keep/,'Cleaning'],[/snack|suppl|canteen|grocer/,'Snacks & supplies'],[/market|advert|\bads?\b|promo/,'Marketing'],[/transport|fuel|petrol|diesel|travel/,'Transport'],[/internet|wifi|phone|broadband/,'Internet & phone'],[/\btax|licen|audit|gst/,'Taxes & licenses'],[/office|stationer/,'Office supplies'],[/material|purchase/,'Material purchase'],[/hand ?loan|credit ?card/,'Hand loan payment']];
 for(const [re,c] of map)if(re.test(l))return {cat:c,extra:''};
 return {cat:'Other',extra:s&&l!=='other'?s:''};
 }
@@ -1919,7 +1923,7 @@ function renderAll(){
 if(!appReady)return;
 setTimeout(tick,0);
 renderQuick();
-renderBookBar();updExpBtn();
+renderBookBar();updExpBtn();skMaybe();
 renderWa();
 $('#todayLine').textContent=(me?'Guest tracker':'Live view')+' \u00B7 '+new Date().toLocaleDateString([], {weekday:'long',day:'numeric',month:'long'});
 renderCounts();
@@ -1930,6 +1934,7 @@ else if(tab==='stats')renderStats();
 else if(tab==='team')renderTeam();
 else if(tab==='wallets')renderWallets();
 else if(tab==='bookings')renderBookings();
+else if(tab==='stock'){renderStock();if(Date.now()-skLast>3000){skLast=Date.now();skLoad()}}
 else if(tab==='report')renderReport();
 else if(tab in REC_TABS)renderRecords();
 updateOutBar();
@@ -1940,7 +1945,7 @@ if(ADMIN_TABS.includes(t)&&!isAdmin())t='dash';
 tab=t;
 $$('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.tab===t)));
 const isRec=t in REC_TABS;
-['dash','over','customers','stats','team','settings','wallets','report','bookings'].forEach(v=>{$('#view-'+v).hidden=t!==v});
+['dash','over','customers','stats','team','settings','wallets','report','bookings','stock'].forEach(v=>{$('#view-'+v).hidden=t!==v});
 $('#view-records').hidden=!isRec;
 if(t==='dash')buildBar('#dashFilters',FS.dash,baseKeys(),renderDash,true,false);
 if(isRec){const keys=baseKeys();if(t==='history')keys.push('status');buildBar('#recFilters',FS[t],keys,renderRecords,true,true)}
@@ -2114,6 +2119,144 @@ const d=v.date||today;if(d<FIN_FROM){toast('Dates before January 2025 are not ac
 await B.save('fin_entries',{id:newId(),day:d,kind:'expense',category:v.cat,method:v.mode,amount:num(v.amt),note:v.note.trim()||null});
 toast('Expense of '+money(num(v.amt))+' saved ('+v.cat+').')},'Saved to Finance. Only the owner can see it.');
 });
+
+/* ===== Release 7: socks inventory and finance dashboard ===== */
+const SOCK_NAME={S:'Small (up to 5 yrs)',M:'Medium (up to 12 yrs)',L:'Large (above 12 yrs)'};
+const SOCK_SHORT={S:'Small',M:'Medium',L:'Large'};
+let sockLv=[],sockTx=[],skLast=0,skSig=-1;
+async function skLoad(){
+if(!me)return;
+try{sockLv=await B.rpcRows('sock_levels',{})}catch(e){sockLv=[]}
+if(isAdmin()){try{sockTx=(await B.rows('sock_tx',{})).sort((a,b)=>b.at-a.at)}catch(e){sockTx=[]}}
+renderStockBar();if(tab==='stock')renderStock();
+}
+function skMaybe(){
+if(!me)return;
+const sig=sessions.length,now=Date.now();
+if(now-skLast>60000||(sig!==skSig&&now-skLast>5000)){skLast=now;skSig=sig;skLoad()}
+}
+const skLow=()=>sockLv.filter(r=>r.stock!=null&&r.stock<=(r.min_level==null?20:r.min_level));
+function renderStockBar(){
+const bar=$('#stockBar'),nb=$('#nStock'),low=skLow();
+if(nb){nb.textContent=low.length;nb.hidden=!low.length}
+if(!bar)return;
+if(!me||!low.length){bar.hidden=true;bar.innerHTML='';return}
+bar.hidden=false;
+bar.innerHTML='<span class="qlbl" style="color:var(--over)">Low socks stock:</span>'+low.map(r=>`<span class="qlbl"><b>${esc(SOCK_SHORT[r.size])}</b> ${r.stock<=0?'out of stock':r.stock+' left'}</span>`).join('');
+}
+function renderStock(){
+const box=$('#skCards'),hist=$('#skHist');if(!box)return;
+if(!sockLv.length){box.innerHTML='<div class="empty"><strong>Loading stock...</strong></div>';hist.innerHTML='';return}
+box.innerHTML='<div class="kpis">'+['S','M','L'].map(sz=>{
+const r=sockLv.find(x=>x.size===sz)||{size:sz,stock:null,min_level:20,sold:0,sold_today:0,sold_14d:0},min=r.min_level==null?20:r.min_level;
+const avg=(r.sold_14d||0)/14,days=r.stock!=null&&avg>0?Math.floor(Math.max(r.stock,0)/avg):null;
+const low=r.stock!=null&&r.stock<=min;
+const val=isAdmin()&&r.stock!=null&&r.last_cost!=null?Math.max(r.stock,0)*Number(r.last_cost):null;
+return `<div class="kpi"><small>${esc(SOCK_NAME[sz])}</small><b style="${low?'color:var(--over)':''}">${r.stock==null?'Not counted':esc(String(r.stock))}</b>${r.stock==null?'<small>Set the stock count to start tracking</small>':`<small>${low?'<span class="lowbal">'+(r.stock<=0?'Out of stock':'Low stock')+'</span> \u00B7 ':''}alert at ${min} \u00B7 sold today ${r.sold_today||0}</small><small>Average ${avg.toFixed(1)} a day (14 days)${days!=null?' \u00B7 about '+days+' day'+(days===1?'':'s')+' left':''}</small>`}${val!=null?`<small>Value at last cost: ${esc(money(Math.round(val)))} (cost ${esc(money(Number(r.last_cost)))} a pair)</small>`:''}</div>`}).join('')+'</div>';
+if(!isAdmin()){hist.innerHTML='';return}
+hist.innerHTML=`<h3 class="sec-sub" style="margin:16px 0 6px">Stock history</h3>${sockTx.length?sockTx.slice(0,40).map(x=>`<div class="rline"><span>${esc(new Date(+x.at).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))} \u00B7 <b>${esc(SOCK_SHORT[x.size])}</b> \u00B7 ${x.kind==='opening'?'Stock count':x.kind==='purchase'?'Purchased':'Adjustment'} \u00B7 ${x.kind==='opening'?esc(String(x.qty)):(x.qty>0?'+':'')+esc(String(x.qty))}${x.kind==='purchase'&&Number(x.cost)>0?' \u00B7 cost '+esc(money(Number(x.cost))):''}${x.note?' \u00B7 '+esc(x.note):''}${x.by_name?' \u00B7 '+esc(x.by_name):''}</span><button class="mini bad" data-sk="del" data-id="${esc(x.id)}" type="button">Remove</button></div>`).join(''):'<p class="hint">No stock movements recorded yet. Set the stock count first.</p>'}`;
+}
+const skSizes=[['S','Small'],['M','Medium'],['L','Large']];
+function skGuard(){if(!isAdmin()){toast('Only admin can change stock.',true);return false}return true}
+$('#skCount').addEventListener('click',()=>{if(!skGuard())return;
+askForm('Set stock count',[{k:'size',label:'Size',type:'select',opts:skSizes,value:'M'},{k:'qty',label:'Pairs counted in stock now',type:'number',min:0,step:1}],'Save count',async v=>{
+const q=parseInt(v.qty,10);if(!(q>=0)){toast('Enter the number of pairs.',true);return false}
+await B.skAdd({id:crypto.randomUUID(),at:Date.now(),size:v.size,kind:'opening',qty:q,cost:0,note:'Stock count',by_name:me.name});
+await skLoad();toast(SOCK_SHORT[v.size]+' stock set to '+q+' pairs. Sales are deducted from now on.')},'This sets the starting point for this size. Sales after this moment reduce the stock automatically.');
+});
+$('#skAdd').addEventListener('click',()=>{if(!skGuard())return;
+const fields=[{k:'size',label:'Size',type:'select',opts:skSizes,value:'M'},{k:'qty',label:'Pairs received',type:'number',min:1,step:1},{k:'cost',label:'Total cost paid (\u20B9)',type:'number',min:0,step:1,value:0},{k:'note',label:'Supplier or note (optional)'}];
+if(finIsOwner()){fields.push({k:'exp',label:'Record the cost as an expense in Finance',type:'select',opts:[['yes','Yes'],['no','No']],value:'yes'},{k:'mode',label:'Paid by',type:'select',opts:FIN_MODES,value:'cash'})}
+askForm('Add stock',fields,'Save stock',async v=>{
+const q=parseInt(v.qty,10),c=Math.max(0,num(v.cost));if(!(q>0)){toast('Enter the pairs received.',true);return false}
+await B.skAdd({id:crypto.randomUUID(),at:Date.now(),size:v.size,kind:'purchase',qty:q,cost:c,note:(v.note||'').trim()||null,by_name:me.name});
+if(finIsOwner()&&v.exp==='yes'&&c>0){await B.save('fin_entries',{id:newId(),day:localDate(Date.now()),kind:'expense',category:'Material purchase',amount:c,method:v.mode,note:'Socks '+SOCK_SHORT[v.size]+' x'+q}).catch(writeErr)}
+await skLoad();toast(q+' pairs of '+SOCK_SHORT[v.size]+' socks added.')});
+});
+$('#skAdj').addEventListener('click',()=>{if(!skGuard())return;
+askForm('Adjust stock',[{k:'size',label:'Size',type:'select',opts:skSizes,value:'M'},{k:'qty',label:'Pairs to add (+) or remove (-)',type:'number',step:1},{k:'why',label:'Reason',type:'select',opts:[['Damaged','Damaged'],['Lost','Lost'],['Given free','Given free'],['Correction','Correction'],['Other','Other']],value:'Damaged'},{k:'note',label:'Note (optional)'}],'Save adjustment',async v=>{
+const q=parseInt(v.qty,10);if(!q){toast('Enter a number other than zero.',true);return false}
+await B.skAdd({id:crypto.randomUUID(),at:Date.now(),size:v.size,kind:'adjust',qty:q,cost:0,note:v.why+((v.note||'').trim()?': '+v.note.trim():''),by_name:me.name});
+await skLoad();toast('Stock adjusted by '+(q>0?'+':'')+q+'.')});
+});
+$('#skMin').addEventListener('click',()=>{if(!skGuard())return;
+const g=sz=>{const r=sockLv.find(x=>x.size===sz);return r&&r.min_level!=null?r.min_level:20};
+askForm('Low-stock alert levels',[{k:'S',label:'Small: alert when stock is at or below',type:'number',min:0,step:1,value:g('S')},{k:'M',label:'Medium: alert at or below',type:'number',min:0,step:1,value:g('M')},{k:'L',label:'Large: alert at or below',type:'number',min:0,step:1,value:g('L')}],'Save levels',async v=>{
+await B.skCfg(['S','M','L'].map(sz=>({size:sz,min_level:Math.max(0,parseInt(v[sz],10)||0)})));await skLoad();toast('Alert levels saved.')});
+});
+$('#skHist').addEventListener('click',e=>{const b=e.target.closest('[data-sk=del]');if(!b||!skGuard())return;
+openDlg('<h2>Remove this stock entry?</h2><p class="sub-line">The stock count changes back as if it was never recorded.</p><div class="dlg-actions"><button class="btn ghost" id="skNo">Keep</button><button class="btn primary" id="skYes">Remove</button></div>');
+$('#skNo').onclick=closeDlg;$('#skYes').onclick=async()=>{closeDlg();try{await B.del('sock_tx',{id:b.dataset.id})}catch(e){writeErr(e)}await skLoad();toast('Entry removed.')};
+});
+/* finance dashboard */
+const shortMoney=v=>{v=Math.abs(v)<1e-9?0:v;return v>=100000?(v/100000).toFixed(v%100000?1:0).replace(/\.0$/,'')+'L':v>=1000?(v/1000).toFixed(v%1000?1:0).replace(/\.0$/,'')+'k':String(Math.round(v))};
+function niceMax(m){const p=Math.pow(10,Math.floor(Math.log10(m))),f=m/p;return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p}
+function svgChart(labels,series,o){
+o=o||{};const W=640,H=o.h||200,pl=40,pb=20,pt=8,pr=6,iw=W-pl-pr,ih=H-pt-pb,n=labels.length;
+const mx=niceMax(Math.max(1,...series.flatMap(s=>s.data))),gw=iw/n,bw=Math.max(2,Math.min(28,(gw*.8)/series.length));
+let g='';for(let i=0;i<=4;i++){const y=pt+ih-ih*i/4;g+=`<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".13"/><text x="${pl-4}" y="${y+3}" text-anchor="end" font-size="9" fill="currentColor" opacity=".65">${shortMoney(mx*i/4)}</text>`}
+const step=n>16?Math.ceil(n/12):1;
+labels.forEach((lb,i)=>{const cx=pl+gw*i+gw/2;
+series.forEach((s,k)=>{const v=s.data[i]||0,h=ih*v/mx,x=cx-(series.length*bw)/2+k*bw;g+=`<rect x="${x.toFixed(1)}" y="${(pt+ih-h).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h,0).toFixed(1)}" rx="1.5" fill="${s.color}"><title>${esc(lb)} \u00B7 ${esc(s.name)} \u00B7 ${esc(money(v))}</title></rect>`});
+if(i%step===0)g+=`<text x="${cx.toFixed(1)}" y="${H-5}" text-anchor="middle" font-size="9" fill="currentColor" opacity=".7">${esc(lb)}</text>`});
+const leg=series.length>1?'<div class="legend">'+series.map(s=>`<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')+'</div>':'';
+return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label||'Chart')}">${g}</svg>${leg}`;
+}
+function finMT(mm){
+const inc=F.inc.filter(r=>r.day.slice(0,7)===mm),park=fsum(inc,r=>Number(r.bills_cash)+Number(r.bills_upi)),top=fsum(inc,r=>Number(r.topup_cash)+Number(r.topup_upi));
+const mi=F.ents.filter(x=>x.kind==='income'&&x.day.slice(0,7)===mm),other=fsum(mi,x=>Number(x.amount));
+const exE=F.ents.filter(x=>x.kind==='expense'&&x.day.slice(0,7)===mm),exS=F.pays.filter(p=>p.paid_on.slice(0,7)===mm),exL=F.lpays.filter(p=>p.paid_on.slice(0,7)===mm);
+const e1=fsum(exE,x=>Number(x.amount)),e2=fsum(exS,x=>Number(x.amount)),e3=fsum(exL,x=>Number(x.amount));
+const vis=(F.vis||[]).filter(r=>r.day.slice(0,7)===mm),income=park+top+other,expenses=e1+e2+e3;
+return {inc,mi,park,top,other,income,expenses,profit:income-expenses,exE,exS,exL,e1,e2,e3,vis,visitors:fsum(vis,r=>Number(r.n))};
+}
+const pctD=(a,b)=>b>0?Math.round((a-b)*100/b):null;
+function dtag(a,b,goodUp){const p=pctD(a,b);if(p==null)return '<small>no earlier data</small>';const good=goodUp?p>=0:p<=0;return `<small style="color:${good?'#0a8f5b':'var(--over)'}">${p>=0?'\u25B2':'\u25BC'} ${Math.abs(p)}% vs last month</small>`}
+function finDashBody(m){
+const cur=finMT(m),pa=m.split('-'),pm=(()=>{const d=new Date(+pa[0],+pa[1]-2,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')})(),prev=finMT(pm);
+const nd=dim(m),days=[];for(let d=1;d<=nd;d++)days.push(m+'-'+String(d).padStart(2,'0'));
+const dayInc=days.map(d=>fsum(F.inc.filter(r=>r.day===d),r=>Number(r.bills_cash)+Number(r.bills_upi)+Number(r.topup_cash)+Number(r.topup_upi))+fsum(F.ents.filter(x=>x.kind==='income'&&x.day===d),x=>Number(x.amount)));
+const dayExp=days.map(d=>fsum(F.ents.filter(x=>x.kind==='expense'&&x.day===d),x=>Number(x.amount))+fsum(F.pays.filter(p=>p.paid_on===d),x=>Number(x.amount))+fsum(F.lpays.filter(p=>p.paid_on===d),x=>Number(x.amount)));
+const margin=cur.income>0?Math.round(cur.profit*100/cur.income):null,activeDays=dayInc.filter(v=>v>0).length;
+const bestI=dayInc.indexOf(Math.max(...dayInc)),perV=cur.visitors>0?cur.park/cur.visitors:null;
+const kpi=(t,v,s)=>`<div class="kpi"><small>${t}</small><b>${v}</b>${s||''}</div>`;
+const kp='<div class="kpis">'+kpi('Income',esc(money(cur.income)),dtag(cur.income,prev.income,true))+kpi('Expenses',esc(money(cur.expenses)),dtag(cur.expenses,prev.expenses,false))+kpi('Profit / (loss)',`<span style="color:${cur.profit<0?'var(--over)':'#0a8f5b'}">${esc(money(cur.profit))}</span>`,margin==null?'':`<small>Margin ${margin}%</small>`)+kpi('Visitors',esc(String(cur.visitors)),dtag(cur.visitors,prev.visitors,true))+kpi('Park income per visitor',perV==null?'-':esc(money(Math.round(perV))),'<small>bills only</small>')+kpi('Average per active day',activeDays?esc(money(Math.round(cur.income/activeDays))):'-',`<small>${activeDays} day${activeDays===1?'':'s'} with income</small>`)+'</div>';
+// months trend (6 months)
+const ms=[];for(let i=5;i>=0;i--){const d=new Date(+pa[0],+pa[1]-1-i,1);ms.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'))}
+const mt=ms.map(finMT),mlab=ms.map(x=>new Date(+x.slice(0,4),+x.slice(5)-1,1).toLocaleDateString([], {month:'short'}));
+// expense categories
+const cats={};cur.exE.forEach(x=>{const k=x.category||'Other';cats[k]=(cats[k]||0)+Number(x.amount)});if(cur.e2)cats['Salaries and advances']=cur.e2;if(cur.e3)cats['EMI and loan repayments']=cur.e3;
+const ck=Object.keys(cats).sort((a,b)=>cats[b]-cats[a]),ctot=ck.reduce((s,k)=>s+cats[k],0);
+const hb=(label,v,tot,color)=>`<div class="hbar"><span class="hl">${esc(label)}</span><span class="ht"><i style="width:${tot>0?Math.max(2,v*100/tot):0}%;background:${color}"></i></span><span class="hv">${esc(money(v))}${tot>0?' \u00B7 '+Math.round(v*100/tot)+'%':''}</span></div>`;
+const catHtml=ck.length?ck.slice(0,8).map(k=>hb(k,cats[k],ctot,'#e5484d')).join('')+(ck.length>8?`<p class="hint">and ${ck.length-8} smaller categories</p>`:''):'<p class="hint">No expenses this month.</p>';
+// cash / upi
+const cashIn=fsum(cur.inc,r=>Number(r.bills_cash)+Number(r.topup_cash))+fsum(cur.mi.filter(x=>x.method==='cash'),x=>Number(x.amount)),upiIn=fsum(cur.inc,r=>Number(r.bills_upi)+Number(r.topup_upi))+fsum(cur.mi.filter(x=>x.method==='upi'),x=>Number(x.amount));
+const xs=[].concat(cur.exE,cur.exS,cur.exL),cashEx=fsum(xs.filter(x=>x.method==='cash'),x=>Number(x.amount)),upiEx=fsum(xs.filter(x=>x.method==='upi'),x=>Number(x.amount));
+const mix=(a,b,t,l1,l2)=>hb(l1,a,t,'#12a150')+hb(l2,b,t,'#2f6fed')+hb('Bank / not stated',Math.max(0,t-a-b),t,'#98a2b3');
+// weekday
+const wd=[0,0,0,0,0,0,0],wc=[0,0,0,0,0,0,0],byDay={};
+F.inc.forEach(r=>{byDay[r.day]=(byDay[r.day]||0)+Number(r.bills_cash)+Number(r.bills_upi)});
+Object.keys(byDay).forEach(d=>{const a=d.split('-'),w=(new Date(+a[0],+a[1]-1,+a[2]).getDay()+6)%7;wd[w]+=byDay[d];wc[w]++});
+const wavg=wd.map((v,i)=>wc[i]?v/wc[i]:0),wl=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],bw=wavg.indexOf(Math.max(...wavg));
+// hours
+const hrs=[];for(let h=9;h<=21;h++)hrs.push(h);
+const hv=hrs.map(h=>fsum(cur.vis.filter(r=>+r.hr===h),r=>Number(r.n))),peak=hrs[hv.indexOf(Math.max(...hv))];
+const hl=h=>(h>12?h-12:h)+(h>=12?'p':'a');
+const ar=a=>fsum(cur.vis.filter(r=>r.area===a),r=>Number(r.n)),nw=fsum(cur.vis.filter(r=>r.ctype==='new'),r=>Number(r.n));
+const ins=[];
+if(Math.max(...dayInc)>0)ins.push(`Best income day: <b>${esc(dLabel(days[bestI]))}</b> (${esc(money(dayInc[bestI]))}).`);
+if(ck.length)ins.push(`Biggest expense: <b>${esc(ck[0])}</b> (${esc(money(cats[ck[0]]))}, ${Math.round(cats[ck[0]]*100/ctot)}% of expenses).`);
+if(Math.max(...wavg)>0)ins.push(`Strongest weekday for park bills: <b>${wl[bw]}</b> (average ${esc(money(Math.round(wavg[bw])))}).`);
+if(Math.max(...hv)>0)ins.push(`Busiest check-in hour: <b>${hl(peak)}</b> (${Math.max(...hv)} visitors this month).`);
+if(cur.visitors>0)ins.push(`Visitors: ${ar('trampoline')} trampoline, ${ar('softplay')} soft play; ${Math.round(nw*100/cur.visitors)}% new customers.`);
+if(prev.profit!==0||prev.income>0)ins.push(`Profit last month: ${esc(money(prev.profit))}; this month: ${esc(money(cur.profit))}.`);
+return `<p class="hint" style="margin:0 0 10px">${esc(mLabel(m))}. Park income comes from the tracker's bills and prepaid top-ups; other income and expenses are the entries in Finance.</p>${kp}
+<div class="panel" style="margin-top:14px"><h2>Daily income and expenses</h2>${svgChart(days.map(d=>String(+d.slice(8))),[{name:'Income',color:'#12a150',data:dayInc},{name:'Expenses',color:'#e5484d',data:dayExp}],{label:'Daily income and expenses'})}</div>
+<div class="panel" style="margin-top:14px"><h2>Last 6 months</h2>${svgChart(mlab,[{name:'Income',color:'#12a150',data:mt.map(x=>x.income)},{name:'Expenses',color:'#e5484d',data:mt.map(x=>x.expenses)}],{label:'Monthly income and expenses'})}<div class="scroll"><table><thead><tr><th></th>${mlab.map(l=>'<th>'+esc(l)+'</th>').join('')}</tr></thead><tbody><tr><td>Profit</td>${mt.map(x=>`<td class="num" style="color:${x.profit<0?'var(--over)':'inherit'}">${esc(money(x.profit))}</td>`).join('')}</tr></tbody></table></div></div>
+<div class="grid2" style="margin-top:14px"><div class="panel"><h2>Where the money went</h2>${catHtml}</div><div class="panel"><h2>Income by payment mode</h2>${cur.income>0?mix(cashIn,upiIn,cur.income,'Cash','UPI'):'<p class="hint">No income this month.</p>'}<h2 style="margin-top:14px">Expenses by payment mode</h2>${cur.expenses>0?mix(cashEx,upiEx,cur.expenses,'Cash','UPI'):'<p class="hint">No expenses this month.</p>'}</div></div>
+<div class="grid2" style="margin-top:14px"><div class="panel"><h2>Average park bills by weekday</h2>${svgChart(wl,[{name:'Average',color:'#2f6fed',data:wavg.map(Math.round)}],{h:170,label:'Weekday average'})}</div><div class="panel"><h2>Check-ins by hour</h2>${svgChart(hrs.map(hl),[{name:'Visitors',color:'#a855f7',data:hv}],{h:170,label:'Check-ins by hour'}).replace(/<text[^>]*>(\d[\dk.L]*)<\/text>/g,m2=>m2)}</div></div>
+<div class="panel" style="margin-top:14px"><h2>Insights</h2>${ins.length?'<ul class="ins">'+ins.map(x=>'<li>'+x+'</li>').join('')+'</ul>':'<p class="hint">Add income, expenses and bills to see insights.</p>'}</div>`;
+}
 (async function boot(){
 $$('img.logo').forEach(i=>{i.src=LOGO});
 soundOn=lsGet('ufh4_sound')!=='0';syncSound();syncNotifBtn();

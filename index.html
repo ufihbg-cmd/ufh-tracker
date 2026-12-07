@@ -278,6 +278,15 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 #finRoot .att td button{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:700}
 #finRoot .neg{color:var(--over)}
 .lowbal{color:var(--over);font-weight:700}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:8px 0}
+.kpi{border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:3px}
+.kpi>small{color:var(--muted);font-size:12px}.kpi>b{font-size:22px;color:var(--ink)}
+.chart{width:100%;height:auto;color:var(--muted);display:block}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.hbar{display:grid;grid-template-columns:minmax(90px,1.1fr) 2fr minmax(90px,1fr);gap:8px;align-items:center;margin:6px 0;font-size:13px}
+.hbar .ht{height:10px;background:var(--surface-2);border-radius:6px;overflow:hidden}.hbar .ht i{display:block;height:100%;border-radius:6px}.hbar .hv{text-align:right;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.ins{margin:6px 0 0 18px;padding:0;line-height:1.7}
 .osel{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);font-weight:600;margin:0 8px 6px 0;cursor:pointer}
 .osel input{width:18px;height:18px}
 .rline{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)}
@@ -316,13 +325,14 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <button role="tab" data-tab="completed" aria-selected="false">Completed <span class="n" id="nCompleted">0</span></button>
 <button role="tab" data-tab="cancelled" aria-selected="false">Cancelled <span class="n" id="nCancelled">0</span></button>
 <button role="tab" data-tab="history" aria-selected="false">History <span class="n" id="nHistory">0</span></button>
-<button role="tab" class="stf" data-tab="bookings" aria-selected="false">Bookings <span class="n" id="nBook">0</span></button><button role="tab" class="stf" data-tab="wallets" aria-selected="false">Prepaid cards</button><button role="tab" class="adm" data-tab="report" aria-selected="false">Daily report</button><button role="tab" class="adm" data-tab="customers" aria-selected="false">Customer database</button>
+<button role="tab" class="stf" data-tab="stock" aria-selected="false">Inventory <span class="n" id="nStock" hidden>0</span></button><button role="tab" class="stf" data-tab="bookings" aria-selected="false">Bookings <span class="n" id="nBook">0</span></button><button role="tab" class="stf" data-tab="wallets" aria-selected="false">Prepaid cards</button><button role="tab" class="adm" data-tab="report" aria-selected="false">Daily report</button><button role="tab" class="adm" data-tab="customers" aria-selected="false">Customer database</button>
 <button role="tab" class="adm" data-tab="stats" aria-selected="false">Statistics &amp; graphs</button>
 <button role="tab" class="adm" data-tab="team" aria-selected="false">Staff &amp; access</button>
 <button role="tab" class="adm" data-tab="settings" aria-selected="false">Settings</button>
 </nav>
 <div class="selbar stf" id="outBar" hidden><span id="outCount"></span><button class="btn ghost" id="outAll" type="button">Select all playing</button><button class="btn ghost" id="outOver" type="button">Select time's up</button><button class="btn ghost" id="outClear" type="button" hidden>Clear</button><button class="btn primary" id="outDo" type="button" disabled>Check out selected</button></div>
 <section class="view" id="view-dash">
+<div class="quickbar" id="stockBar" hidden></div>
 <div class="quickbar" id="bookBar" hidden></div>
 <div class="quickbar" id="quickBar" hidden></div>
 <div id="dashFilters"></div>
@@ -384,6 +394,10 @@ body.printing #printArea{display:block!important;color:#111;font-family:Arial,He
 <div class="panel"><h2>New vs existing</h2><div class="lines" id="typeLines"></div></div>
 </div>
 </section>
+<section class="view" id="view-stock" hidden><div class="panel"><h2>Socks inventory</h2>
+<p class="hint" style="margin:0 0 12px">Stock goes down automatically when a customer is checked in with socks, and goes back up if the entry is cancelled. Admin sets the stock count, adds deliveries and adjusts for damage or loss.</p>
+<div class="toolbar adm"><button class="btn primary sp" id="skAdd" type="button">+ Add stock</button><button class="btn ghost" id="skCount" type="button">Set stock count</button><button class="btn ghost" id="skAdj" type="button">Adjust</button><button class="btn ghost" id="skMin" type="button">Low-stock levels</button></div>
+<div id="skCards"></div><div id="skHist"></div></div></section>
 <section class="view" id="view-bookings" hidden><div class="panel"><h2>Pre-bookings</h2>
 <p class="hint" style="margin:0 0 12px">Bookings made on the website appear here automatically. You can also add a booking by hand up to one month ahead. On the visit day it appears on the Dashboard; press Check in when the guest arrives.</p>
 <div class="toolbar"><button class="btn primary sp" id="bkNew" type="button">+ New booking</button></div><div id="bkList"></div></div></section>

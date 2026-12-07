@@ -115,3 +115,9 @@ Paid, confirmed bookings from the booking website appear automatically in the **
 **Export CSV.** Choose This month or All months, then Export income CSV (park bills cash and UPI, prepaid top-ups cash and UPI, other income cash and UPI, totals) or Export expenses CSV (date, category, description, mode, cash, UPI, bank / not stated, amount, interest part, totals; includes salaries and loan payments).
 
 **Loans.** Types: EMI loan, Short-term loan, Hand loan (interest per year or per month). For EMI loans enter the total number of EMIs and how many were paid before using the tracker; the table shows EMIs paid (for example 5 of 24, 19 left) and each payment you record adds one. Present due shows the EMI due now for EMI loans (when the EMI day has come and this month is unpaid) and the outstanding amount, with monthly interest, for hand and short-term loans. Overview also shows Received / Paid by cash and UPI and Expenses by category.
+
+## Release 7: socks inventory and finance dashboard
+
+**Inventory tab (staff and admin).** Shows Small, Medium and Large socks in stock, sold today, average sales per day and days of stock left. Stock goes down automatically for every non-cancelled entry with socks and returns if an entry is cancelled. Admin: Set stock count (the starting point per size, do this first), Add stock (pairs, total cost, optional expense in Finance for the owner), Adjust (damaged, lost, given free, correction), Low-stock levels, and a history with Remove. Staff see counts only, not costs. A red "Low socks stock" bar appears on the dashboard when a size reaches its alert level.
+
+**Finance, Dashboard tab (owner).** KPI cards (income, expenses, profit and margin, visitors, park income per visitor, average per active day) with change against last month; daily income and expense chart; last 6 months; where the money went; income and expenses by cash and UPI; average bills by weekday; check-ins by hour; and written insights.
